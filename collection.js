@@ -1,4 +1,5 @@
 import * as T from './vendor/three.module.min.js'
+import {grain} from './grain.js'
 
 // Positive quarter turns follow the plan's +X, +Z, -X, -Z convention.
 const palette={
@@ -241,7 +242,7 @@ export async function collection(store,key,pivot=null,hinges=null){
    tile.width=tile.height=store.gpu?(name.startsWith('boucle-')?im.width:768):512
    tile.getContext('2d').drawImage(im,0,0,tile.width,tile.height)
    const t=new T.CanvasTexture(tile)
-   t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=4
+   t.wrapS=t.wrapT=T.RepeatWrapping;t.anisotropy=store.gpu&&!matchMedia('(pointer:coarse)').matches?16:4
    if(!['weave','boucle-nor_gl','boucle-Rough'].includes(name))t.colorSpace=T.SRGBColorSpace
    if(name.startsWith('boucle-'))t.repeat.setScalar(1.6)
    else if(store.gpu&&(name==='linen'||name==='weave'))t.repeat.setScalar(2.1)
@@ -277,6 +278,9 @@ export async function collection(store,key,pivot=null,hinges=null){
      mat.onBeforeCompile=shader=>{
       shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
        '#include <roughnessmap_fragment>\nroughnessFactor=clamp(roughnessFactor+.12*(.36-dot(sampledDiffuseColor.rgb,vec3(.21,.72,.07))),.19,.76);')
+      // The 768 px sheets carry the figure. Fibres, pebble and crystal come from the shared fine field.
+      grain(shader,wood?{kind:'fibre',tiles:[2,2],tint:.62,depth:.0005,turn:tex==='timber'||tex==='board'}:
+       tex==='leather'?{kind:'pebble',tiles:[4,4],tint:.3,depth:.0004}:{kind:'crystal',tiles:[2,2],tint:.4,depth:.00012})
      }
     }
     if(painted)mat.roughness=['sage','taupe','oxide','oyster'].includes(id)?.418:.315

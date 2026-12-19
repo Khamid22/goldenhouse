@@ -258,6 +258,8 @@ export async function residence({renderer,assets,mats,canvas,markEmitter,lamps,c
    const mounts=[]
    for(const {item,name,geometry,source} of entries){
     const {pivot,tag,kind,position,asset}=item,g=groups[pivot]
+    // The bedroom uses the same hinged wardrobe as the other flats (collection key 0-bw).
+    if(key==='b'&&(String(asset||'').startsWith('Robe')||String(pivot).startsWith('closet')))continue
     const surface=material(item,source,geometry,key)
     const mount=geo=>{
      const mesh=new T.Mesh(geo,surface)
@@ -302,7 +304,7 @@ export async function residence({renderer,assets,mats,canvas,markEmitter,lamps,c
     const y=g.height[(i+1)/2]-g.p[1]-i*end
     pieces.push([sx*.019,y,side*.03,.009,.055,.036],[sx*.026,y,side*.016,.017,.026,.061],[sx*.019,y,side*.004,.022,.033,.013])
    }
-  }else if(g.kind==='slideX'){
+  }else if(g.kind==='slideX'&&!g.id.startsWith('closet')){
    for(let i of [-1,1])pieces.push([-.258,-.098,.331*i,.44,.021,.006],[-.411,-.096,.335*i,.121,.013,.004])
   }else continue
   const fittings=new T.InstancedMesh(hardware,metalFit,pieces.length)

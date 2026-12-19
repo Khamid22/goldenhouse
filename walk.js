@@ -1,6 +1,7 @@
-import {collection} from './collection.js?v=trace23'
+import {collection} from './collection.js?v=trace23h'
 import * as T from './vendor/three.module.min.js'
 import {trueSize,WALL} from './truesize.js?v=1'
+import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
 function rnd(){seed=(Math.imul(seed,1664525)+1013904223)>>>0;return seed/4294967296}
@@ -571,6 +572,9 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
    ${id==='plaster'?'diffuseColor.rgb=mix(diffuseColor.rgb,vColor.rgb,.894);':''}
    ${id==='concrete'?'diffuseColor.rgb=mix(vec3(dot(diffuseColor.rgb,vec3(.32,.55,.13))),vColor.rgb,.29);':''}
   `)
+  // Fine crystal and fibre below the resolution of the streamed scans, in metres.
+  const fine={marble:['crystal',.4,.4,.00012],stone:['crystal',.4,.3,.00014],tile:['crystal',.4,.16,.00006]}[id]
+  if(fine&&store.gpu)surfaceGrain(shader,{kind:fine[0],tiles:[scale/fine[1],scale/fine[1]],tint:fine[2],depth:fine[3]})
   // Inverse of the neutral-axis range packing in build/surfaces.cjs.
   if(id==='pave'&&store.gpu)shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',T.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;',`
    vec4 pigment=sRGBTransferOETF(sampledDiffuseColor);
@@ -3596,7 +3600,7 @@ publicRealm()
  // note panels, built-in wardrobes and hall consoles.
  function entranceControls(){
    const [a,,c]=rooms[0].bounds
-   const [side,depth]=[[-1,1.96],[1,9.625],[1,3.751],[-1,4.506],[-1,2.139],[-1,10.766],[-1,1.655],[-1,5.18]][i]
+   const [side,depth]=[[-1,1.96],[1,9.625],[-1,3.52],[1,3.6],[-1,2.139],[-1,10.766],[-1,1.655],[-1,5.18]][i]
    const wallX=side>0?a:c
    const X=u=>wallX+side*(.061+u)
    const plate=(u,y,v,th,H,L,tint,m='plain')=>part('dinePanel',X(u),y,depth+v,th,H,L,tint,m)
@@ -4771,6 +4775,8 @@ publicRealm()
   if(!suiteRoom(key))return sharedRoom(key)
   return store.share('services-'+key,async()=>{
    const meshes=await store.inject('A-2-1-'+key[2],{geo,finish:r=>roomFinish(key,r)})
+   // A standard wardrobe replaces the suite's sliding one, matching the other flats.
+   if(key==='0-b')meshes.push(...await collection(store,'0-bw'))
     await store.prime?.(meshes)
    for(const m of meshes){
     m.userData.room=key
@@ -6839,7 +6845,7 @@ function cameraPose(dt,support){
 // A depth-reprojected shutter uses the previous pose, never the previous colour.
 // No history trails on swinging doors, or jitter while reading wall labels.
 const composed=new T.WebGLRenderTarget(1,1,{depthBuffer:false,type:hdr?T.HalfFloatType:T.UnsignedByteType})
-const finish=ctx?await (await import('./camera-finish.js')).cameraFinish(renderer,scene,camera,rt,mobile):null
+const finish=ctx?await (await import('./camera-finish.js?v=2')).cameraFinish(renderer,scene,camera,rt,mobile):null
 const finalPass=new T.Scene(),previous=new T.Matrix4(),current=new T.Matrix4(),inverse=new T.Matrix4()
 let historyReady=false
 const optics={...uniforms,source:{value:composed.texture},surface:{value:rt.texture},reproject:{value:new T.Matrix4()},
