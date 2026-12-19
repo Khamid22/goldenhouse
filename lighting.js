@@ -73,7 +73,8 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed,
    mesh.instanceColor=active?local:original
    if(!active)continue
    for(const p of pairs){
-    const level=params.practical*p.source.level
+    // By day the spill of a switched-off lamp goes with it.
+    const level=params.practical*p.source.level*(mesh.material===mats.glow&&!p.source.fixed?params.lampsOn??1:1)
     if(level===p.level)continue
     p.level=level
     const i=p.k
@@ -261,7 +262,7 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed,
    light.name='A-2-1 '+spot.id
    light.position.set(spot.x-18.5,spot.y+3.25,spot.z)
    light.color.setHex(spot.fixed?0xffd4a4:0xffb777)
-   light.intensity=spot.watts*spot.level*params.practical*(weather===5?1.66:room==='b'?1.37:room==='l'?.75:1)
+   light.intensity=spot.watts*spot.level*(spot.fixed?1:params.lampsOn??1)*params.practical*(weather===5?1.66:room==='b'?1.37:room==='l'?.75:1)
    light.distance=spot.range
   }
   for(;idx<slots.length;idx++)slots[idx].intensity=0
