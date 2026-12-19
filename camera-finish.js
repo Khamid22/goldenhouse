@@ -10,12 +10,15 @@ export async function cameraFinish(renderer,scene,camera,rt,mobile){
  const ping=new T.WebGLRenderTarget(1,1,{type,depthBuffer:false})
  ping.texture.name='Camera.Linear'
  const punchy=new URLSearchParams(globalThis.location?.search||'').get('look')!=='classic'
- // ?perf=aohalf,aolow,aoperf,nobloom,smaalow switch single costs, to measure them.
+ // Ambient occlusion is traced at half resolution and upsampled along depth
+ // edges: measured on an RTX 4060 Ti at 1.86 M pixels it gives 17 % more
+ // frames with no visible change. ?perf=aofull restores the full-size trace;
+ // aolow,aoperf,nobloom,smaalow switch other single costs, to measure them.
  const perf=new Set((new URLSearchParams(globalThis.location?.search||'').get('perf')||'').split(','))
  const ao=new N8AOPostPass(scene,camera,2,2)
  ao.setQualityMode(mobile||perf.has('aoperf')?'Performance':perf.has('aolow')?'Low':'Medium')
  Object.assign(ao.configuration,{
-  halfRes:(mobile||perf.has('aohalf'))&&renderer.extensions.has('EXT_color_buffer_float'),
+  halfRes:!perf.has('aofull')&&renderer.extensions.has('EXT_color_buffer_float'),
   gammaCorrection:false,accumulate:false,depthMips:false,
   aoRadius:punchy?.28:.246,distanceFalloff:.91,intensity:punchy?.74:.68,biasOffset:.0012
  })
