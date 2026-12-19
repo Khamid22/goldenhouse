@@ -21,8 +21,14 @@ https://polyhaven.com/a/smooth_concrete_floor
 https://polyhaven.com/a/clean_asphalt
 The parking layout, fittings, exterior room views, outdoor equipment and lighting are illustrative.
 
-Furniture models. Sofas, beds, tables, chairs, lamps, wardrobes, desks, media units and kitchens are original procedural models made for this tour, or Poly Haven CC0 models listed below. No third-party catalogue meshes are included.
+Furniture references and adapted meshes — Red Models Pro.
+HAY Arbour 3405621, Minotti Spencer 3727565, Bamboo 3558297, REGINA DEVINA NAIS 550519.
+3D_Blocks, Gallotti&Radice Sophie 4990899, Exteta 2960918, HAY Bernard 3995620, BUCZYNSKI Riviera 4020133.
+3D_Blocks, Kitchen 06 2804492 with Miele oven and Blanco tap, Rimadesio Rialto 6988564, Scandi Puzzlemebel 6945589, IKEA Besta 1001757.
+Red Models Pro, Board 3491892, La Redoute Nyjo 3680447, Poliform Varenna Artex 1230729 (cooktop and accessories).
+Adapted dimensions, finishes, UV textures and single bed. Original creators and redistribution licences are unverified. No additional redistribution rights are granted.
 
+Additional furniture adapted from these packs includes Bamboo I and Minotti Spencer bedside tables (Red Models Pro) and two Exteta tables (3D_Blocks).
 Additional CC0 geometry adapted from Poly Haven
 https://polyhaven.com/a/modern_coffee_table_01
 https://polyhaven.com/a/modern_coffee_table_02
@@ -32,26 +38,19 @@ https://polyhaven.com/a/dining_table
 https://polyhaven.com/a/modern_wooden_cabinet
 https://polyhaven.com/a/side_table_01
 https://polyhaven.com/a/coffee_table_round_01
-https://polyhaven.com/a/modern_arm_chair_01
-CC0 furniture textures from Poly Haven
-https://polyhaven.com/a/ash_veneer
-https://polyhaven.com/a/american_walnut_veneer
-https://polyhaven.com/a/oak_veneer_02
-https://polyhaven.com/a/white_oak_veneer
-https://polyhaven.com/a/rough_linen
-https://polyhaven.com/a/leather_white
-https://polyhaven.com/a/marble_01
-https://polyhaven.com/a/floral_jacquard
 The apartment prints are original AI-generated artwork for this visualization. Room layouts and footprint measurements are illustrative.
 
-Rug designs were generated with AI.
-Interior studies for eight homes — original furniture geometry, cabinetry, linens, appliances and casework. New prints and urban rug textures generated with AI. Furniture contact maps calculated from model geometry. Illustrative interiors.
+Additional furniture, adapted from Telegram model archives for this visualization
+Red Models Pro — Caracole What's Not To Love 1931326, Romy bed 7934444, Flou Gaudí 3058250, Single Bed 10 2194588, Flexform Tessa 3086313, Thor kitchen and appliance textures 3843191.
+3D_Blocks — Stanley bed 1949448, Ligne Roset Long Island, Cupidon and Pascal Mourgue lamp 1945503.
+Proportions, materials, supplied accessories and kitchen modules were adapted for the plans. Rights to the source models have not been verified. Original rug designs generated with AI.
+Interior studies for eight homes — original furniture geometry and cabinetry, adapted linens, appliance and casework components from the models credited above. New prints and urban rug textures generated with AI. Furniture contact maps calculated from model geometry. Illustrative interiors.
 
-Apartment 8 kitchen. Original parametric walnut cabinet, glassware, hand-painted ceramic motifs and tea service.
+Apartment 8 kitchen. Original parametric walnut cabinet, glassware, hand-painted ceramic motifs and tea service. Design references from 3D_Blocks 7646571 and Red Models Pro 310302.
 
 Camera and local reflections — Three.js r180 (MIT), altered postprocessing 6.39.6 (Zlib) with SMAA (MIT), altered N8AO 2.1.1 (CC0, ISC in npm metadata), Christoph Peters’ blue noise (CC0) and box projection adapted from pmndrs/drei 10.7.9 by react-spring (MIT). See vendor/NOTICES.txt for full notices.
 
-Apartment A-2-1 study. Furnishings adapted from the following Poly Haven CC0 models. Original textile simulations in Blender.
+Apartment A-2-1 study. Furnishings adapted from the following Poly Haven CC0 models. Original textile simulations in Blender. All pre-existing project rights restrictions continue to apply.
 https://polyhaven.com/a/binder_notebook  DaDrood
 https://polyhaven.com/a/book_encyclopedia_set_01  John Malcolm
 https://polyhaven.com/a/ceramic_vase_02  James Ray Cock
