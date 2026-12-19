@@ -337,6 +337,8 @@ export async function collection(store,key,pivot=null,hinges=null){
     geo.computeBoundingBox();geo.computeBoundingSphere()
    }
    let pose=transform
+   // Marble slabs share their top face with the wooden body in these models. Lift them clear.
+   if(finish==='marble'&&['night7','night5','media7'].includes(name))pose=transform.clone().setPosition(x,y+.003,z)
    if(hinges){
     const [a,b,c]=hinges[joint].p
     pose=transform.clone().setPosition(x+18.5-a,y-b,z-c)

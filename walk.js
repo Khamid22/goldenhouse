@@ -2221,7 +2221,7 @@ publicRealm()
    box(x,y-.123,10.364,step,.284,.059,c,'stone')
    for(const t of [-1,1]){
     box(x+t*(step/2-.083),y+H/2,9.816,.166,H,1.094,c,'plaster')
-    box(x+t*(step/2-.18),y+1.45,9.751,.03,2.91,.827,ivory,'stone')
+    box(x+t*(step/2-.18),y+1.45,9.816,.03,2.91,1.09,ivory,'stone')
    }
    if(elevations){
     // A rear sliding door below the uninterrupted lintel. The actual
@@ -3592,7 +3592,7 @@ publicRealm()
  // note panels, built-in wardrobes and hall consoles.
  function entranceControls(){
    const [a,,c]=rooms[0].bounds
-   const [side,depth]=[[-1,1.96],[1,9.625],[1,3.751],[-1,4.506],[-1,2.139],[-1,10.766],[-1,1.655],[-1,3.898]][i]
+   const [side,depth]=[[-1,1.96],[1,9.625],[1,3.751],[-1,4.506],[-1,2.139],[-1,10.766],[-1,1.655],[-1,5.18]][i]
    const wallX=side>0?a:c
    const X=u=>wallX+side*(.061+u)
    const plate=(u,y,v,th,H,L,tint,m='plain')=>part('dinePanel',X(u),y,depth+v,th,H,L,tint,m)
@@ -3838,6 +3838,8 @@ publicRealm()
    }else if(d===end){
     legacy=i===0
     for(let t of [a+.338,c-.338]){
+     // Flat 5's fridge and oven tower stand where these curtain stacks hang.
+     if(i===4&&r.id==='c')continue
      const angle=localZ===1?PI:0
      part('gathered',t,1.526,(end-0.236),.556,2.932,.127,0xfff9f1,'linen',angle)
      part('gathered',t+(t<X?-.081:.081),1.515,(end-0.334),.369,2.931,.176,i%2?0xbda98f:0xa7a597,'linen',angle)
@@ -4321,8 +4323,6 @@ publicRealm()
   const compact=name==='nyjo',titanium=name==='board'
   const z=compact?.143:titanium?.036:.079
   const alloy=compact?0xe2d2c0:titanium?0x868c93:0xb8bdbe,black=0x1c1c21
-  const previous=turn
-  turn=compact?3:0
   if(!geo.notebook){
    devicePlate('notebook',.334,.213,.005,.011,.001)
    devicePlate('keycap',.016,.016,.002,.002,.00032)
@@ -4392,7 +4392,6 @@ publicRealm()
    store.coat?.(mats[id],'monitorPanel')
   }
   lid('plane',0,.11,.005,.32,.197,1,0xffffff,id)
-  turn=previous
  }
 
  // Positions here are local to the actual table, including its quarter turn.
