@@ -1,22 +1,29 @@
 // Building A, first residential level. Distances and pivot positions are metres.
-import {collection} from './collection.js'
 import * as T from './vendor/three.module.min.js'
 const clamp=(v,l=0,h=1)=>Math.min(h,Math.max(l,v))
 const mid=new T.Vector2(),pi=Math.PI
 const $=id=>document.getElementById(id)
-export async function residence({renderer,assets,mats,canvas,root,camera,say,changed,action,store,catalog}){
+export async function residence({renderer,assets,mats,canvas,markEmitter,lamps,coatRoom,root,camera,say,changed,action,store,catalog}){
  const gpu=renderer.isWebGLRenderer
  const {groups,parts}=catalog
  let open=false,windowsOnly=false,here=false,target=null,room='',seated=false,nowX=0,nowZ=0
  const list=Object.values(groups),assembly=new T.Group(),ray=new T.Raycaster()
  const frame=new T.Group()
  frame.name='windowFrame';assembly.add(frame)
- let framePart,whole,frameOnly
  const maps={},bindings=new Map()
- function channel(mat,key,name){
-  mat[key]=maps[name]
+ const channelMaps=new WeakMap()
+ function mapped(t,index){
+  if(!index)return t
+  if(!channelMaps.has(t)){
+   const tiled=t.clone();tiled.channel=index
+   channelMaps.set(t,tiled)
+  }
+  return channelMaps.get(t)
+ }
+ function channel(mat,key,name,index=0){
+  mat[key]=mapped(maps[name],index)
   if(!bindings.has(name))bindings.set(name,[])
-  bindings.get(name).push([mat,key])
+  bindings.get(name).push([mat,key,index])
  }
  // A distant view through the hall gets full geometry with small complete
  // material sets. Resolve all their fine channels at the doorway or inside.
@@ -31,7 +38,7 @@ export async function residence({renderer,assets,mats,canvas,root,camera,say,cha
   return store.share('finish-'+name,async()=>{
    const next=store.progressive('suite-'+name,['-lo',''],async suffix=>{
     maps[name]=await store.texture(name,suffix,name==='oak'?6:4)
-    for(const [mat,key] of bindings.get(name)||[])mat[key]=maps[name]
+    for(const [mat,key,index] of bindings.get(name)||[])mat[key]=mapped(maps[name],index)
    })
    levels.add(next)
    await next(close?1:0)
@@ -54,70 +61,137 @@ export async function residence({renderer,assets,mats,canvas,root,camera,say,cha
    c.fillStyle='rgba(255,251,240,.15)';c.fillRect(0,i,512,1)
   }
  })
- // The two handwoven textiles use UVs in metres, with a staggered
- // diamond border and a restrained herringbone on the folded runner.
- const woven=(kind)=>canvas(512,512,(c,w,h)=>{
-  c.drawImage(textile.image,0,0,w,h)
-  if(kind==='ikat'){
-   for(let y=0;y<h;y++){
-    for(let x=0;x<w;x+=2){
-     const drift=2.18*Math.cos(x*2.3)+3.4*Math.sin(x*.325)+4.9*Math.cos(x*.072)
-     const v=(y+drift)*Math.PI/64,u=x*Math.PI/32
-     const band=Math.cos(u)+Math.cos(v)
-     if(Math.abs(band)<.33)c.fillStyle='rgba(255,244,211,.81)'
-     else if(Math.abs(band)>1.84)c.fillStyle='#b3895aba'
-     else if(Math.abs(band)>1.39)c.fillStyle='#9c735537'
-     else if(Math.abs(band)<.51)c.fillStyle='#46241445'
-     else continue
-     c.fillRect(x,y,2,1)
-    }
-   }
-  }else{
-   for(let y=-16;y<h;y+=4)for(let j=0;j<32;j++){
-    const x=16*j
-    c.beginPath();c.moveTo(x,y+j%2*13);c.lineTo(x+16,y+(1-j%2)*13)
-    c.lineWidth=1.6;c.strokeStyle=y%8?'#7a756b35':'#fae5c152';c.stroke()
-   }
-  }
- })
- Object.assign(maps,{linen:textile,'linen-ikat':woven('ikat'),'linen-runner':woven('runner')})
+ maps.linen=textile
  }
  const tvPic=canvas(1024,576,c=>{const a=assets.gh10,scale=Math.max(1024/a.width,576/a.height)
   c.drawImage(a,(1024-a.width*scale)/2,(576-a.height*scale)/2,a.width*scale,a.height*scale)})
  const screenOff=new T.MeshStandardMaterial({color:0x171c20,metalness:.24,roughness:.22})
+ coatRoom?.(screenOff,'tv')
  const screenOn=new T.MeshBasicMaterial({map:tvPic})
- const matsByName={}
- function material(name){
-  if(matsByName[name])return matsByName[name]
-  const [kind,hex]=name.split(':'),color=parseInt(hex,16)
-  const map=kind==='stone'?mats.marble.map:null
-  const m=kind==='tv'?screenOff:kind==='light'?new T.MeshBasicMaterial({color}):
-   kind==='glass'?new T.MeshBasicMaterial({color,transparent:true,opacity:.095,depthWrite:false}):
-   new T.MeshStandardMaterial({color,map:map||null,roughness:({oak:.47,brass:.31,metal:.39,cloth:.98,paint:.43,stone:.32,ceramic:.24})[kind],metalness:kind==='brass'?.63:kind==='metal'?.44:0,side:T.DoubleSide})
-  if(kind==='oak')channel(m,'map','oak')
-  if(kind==='cloth'){
-   channel(m,'map',clothMap(name))
-   if(gpu&&clothMap(name)==='linen'){
-    m.onBeforeCompile=shader=>{
-     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
-      T.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;','diffuseColor.rgb*=.75+.25*sampledDiffuseColor.rgb;'))
-    }
+ // Packed linear ORM. r180 reads red as occlusion, green as roughness
+ // and blue as the metal mask. A single UV channel is shared by all three.
+ function orm(m,name,amount,index=0){
+  for(const slot of ['aoMap','roughnessMap','metalnessMap'])channel(m,slot,name,index)
+  m.aoMapIntensity=amount
+ }
+ function coat(m,kind){
+  // A pigment coat attenuates the substrate's reflectance variation.
+  // The constant term represents its diffuse contribution in linear light.
+  const blend={sage:'.868+.285*sampledDiffuseColor.rgb',
+    enamel:'.852+.444*sampledDiffuseColor.rgb',
+    brushed:'.415+.72*sampledDiffuseColor.rgb',weave:'.60+.42*sampledDiffuseColor.rgb'}[kind]
+  m.onBeforeCompile=shader=>{
+   shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
+    T.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;','diffuseColor.rgb*='+blend+';'))
+  }
+  m.customProgramCacheKey=()=>kind
+ }
+ const emitters=[]
+ const finishes=new Map()
+ const fabricMaps=new Map()
+ function material(item,source,geometry,key){
+  const {kind,color,roughness,metalness,lamp}=item
+  const hex=parseInt(color,16)
+  if(kind==='tv')return screenOff
+  if(kind==='glass'){
+   const pane=new T.MeshBasicMaterial({color:hex,transparent:true,opacity:.095,depthWrite:false,
+    blending:T.CustomBlending,blendSrcAlpha:T.ZeroFactor,blendDstAlpha:T.OneFactor})
+   coatRoom?.(pane,kind)
+   return pane
+  }
+  if(kind==='light'){
+   const shade=item.asset.startsWith('ReadingShade')
+   const m=shade&&gpu?new T.MeshStandardMaterial({color:0xcbb691,roughness:.9,emissive:hex,side:T.DoubleSide}):new T.MeshBasicMaterial({color:hex,side:T.DoubleSide})
+   if(m.emissive){
+    channel(m,'emissiveMap','linen')
+    channel(m,'map','linen')
+    orm(m,'linen-r',.45)
+    m.normalMap=maps.shadeNormal;m.normalScale.setScalar(.27)
+    m.metalness=0
+    coat(m,'weave')
+    m.emissiveIntensity=1.4
    }
-   if(name==='cloth:81866a')m.color.setHex(0x98a074)
+   markEmitter?.(m)
+   const output=m.emissive||m.color
+   emitters.push({output,lamp,tint:output.clone()})
+   return m
   }
-  if(kind==='oak'){m.color.lerp(new T.Color(0xaba393),.38);m.color.multiplyScalar(1.28)}
-  if(gpu&&kind==='oak'){channel(m,'normalMap','oak-n');m.normalScale.setScalar(.57);channel(m,'roughnessMap','oak-r');m.roughness=.84}
-  if(gpu&&kind==='cloth'){
-   channel(m,'normalMap','linen-n');m.normalScale.setScalar(1.07);m.color.multiplyScalar(1.35)
-   channel(m,'roughnessMap','linen-r');m.roughness=1
+  if(kind==='cloth'||kind==='linen'){
+   const m=gpu?source.clone():new T.MeshStandardMaterial()
+   m.color.setHex(hex)
+   m.side=T.DoubleSide
+   if(gpu){
+    if(!m.isMeshPhysicalMaterial||m.sheen<=0)throw Error(item.asset+' requires KHR_materials_sheen')
+    m.sheen=item.sheen??.64
+    m.sheenRoughness=item.sheenRoughness??.68
+    m.vertexColors=!!geometry.attributes.color
+    m.roughness=1
+    m.normalScale.setScalar(kind==='cloth'?1.32:.77)
+    if(kind==='cloth'){
+     // Baked folds stay on the seam islands. Woven albedo and roughness
+     // use the same orientation at a metric repeat independent of the atlas.
+     const uv=item.weaveUV===1?geometry.attributes.uv1:geometry.attributes.uv
+     const v=new T.BufferAttribute(new Float32Array(2*uv.count),2)
+     for(let i=0;i<uv.count;i++)v.setXY(i,uv.getX(i)*item.uvScale[0],uv.getY(i)*item.uvScale[1])
+     geometry.setAttribute('uv2',v)
+     channel(m,'map','linen',2)
+     orm(m,'linen-r',.49,2)
+     m.normalMap=fabricMaps.get(key)
+    }else{
+     channel(m,'map','linen')
+     channel(m,'normalMap','linen-n')
+     orm(m,'linen-r',.49)
+    }
+    m.metalness=0
+    coat(m,'weave')
+   }else m.map=maps.linen
+   return m
   }
-  if(gpu&&kind==='ceramic'){channel(m,'roughnessMap','oak-r');m.roughness=.52}
-  if(gpu&&kind==='metal'){channel(m,'roughnessMap','oak-r');m.roughness=.66;m.envMapIntensity=1.29}
-  if(gpu&&kind==='brass'){m.roughness=.32;m.metalness=.81;m.envMapIntensity=1.61;channel(m,'roughnessMap','oak-r')}
-  if(gpu&&kind==='paint'){channel(m,'roughnessMap','oak-r');m.roughness=.73}
-  if(map&&gpu&&kind==='stone'){m.bumpMap=map;m.bumpScale=.0009;channel(m,'roughnessMap','oak-r');m.roughness=.61}
-  if(kind==='glass'){m.blending=T.CustomBlending;m.blendSrcAlpha=T.ZeroFactor;m.blendDstAlpha=T.OneFactor}
-  return matsByName[name]=m
+  const id=kind+'-'+color
+  if(finishes.has(id))return finishes.get(id)
+  const m=new T.MeshStandardMaterial({color:hex,roughness:roughness??.44,
+   metalness:metalness??(kind==='brass'?.81:kind==='metal'?.44:.01),side:T.DoubleSide})
+  if(kind==='oak'){
+   channel(m,'map','oak')
+   m.color.lerp(new T.Color(0xb9a68d),.28).multiplyScalar(1.3)
+  }
+  if(kind==='stone')m.map=mats.marble.map
+  if(gpu){
+   if(kind==='metal'||kind==='brass'){
+    channel(m,'map','alloy')
+    channel(m,'normalMap','alloy-n')
+    orm(m,'alloy-orm',.78)
+    coat(m,'brushed')
+    m.normalScale.setScalar(.34)
+    m.roughness=Math.min(1,m.roughness*2.65)
+    m.envMapIntensity=1.47
+   }else if(kind==='stone'){
+    m.normalMap=mats.marble.normalMap
+    m.normalScale.setScalar(.24)
+    m.roughnessMap=m.metalnessMap=m.aoMap=mats.marble.roughnessMap
+    m.aoMapIntensity=.55;m.metalness=0;m.roughness=.71
+   }else if(kind==='porcelain'){
+    // Glaze over a neutral mineral body. Reuse the registered fine white
+    // plaster scan at its physical scale, with subtle transmitted relief.
+    channel(m,'map','lime')
+    channel(m,'normalMap','lime-n')
+    orm(m,'lime-orm',.24)
+    coat(m,'enamel')
+    m.normalScale.setScalar(.044)
+    m.metalness=0
+    m.roughness*=1.1
+   }else{
+    if(kind!=='oak'){channel(m,'map','oak');coat(m,'sage')}
+    channel(m,'normalMap','oak-n')
+    orm(m,'oak-r',.67)
+    m.normalScale.setScalar(kind==='oak'?.50:.09)
+    m.metalness=0
+    m.roughness=Math.min(.98,m.roughness*1.56)
+   }
+  }
+  if(['metal','brass','porcelain','stone'].includes(kind))coatRoom?.(m,kind)
+  finishes.set(id,m)
+  return m
  }
  assembly.position.set(-18.5,3.25,0);assembly.visible=false
  for(const [id,g] of Object.entries(groups)){
@@ -125,33 +199,14 @@ export async function residence({renderer,assets,mats,canvas,root,camera,say,cha
   g.value=0;g.goal=0;g.id=id
   g.room=/^closet|bedding/.test(id)?'b':/^(media|tv|sofa|curtain|casement)/.test(id)?'l':'k'
  }
- let picture,diningEmitter,diningColor
- function clothMap(name){return name==='cloth:81866a'?'linen-ikat':name==='cloth:7b8677'?'linen-runner':'linen'}
+ let picture
  function load(key){
   if(key==='l')return Promise.all([loadPart('l'),loadPart('d')])
   if(['k','b','d'].includes(key))return loadPart(key)
  }
- function seatSupports(key,tag,geo){
-  // Extend the bottom ring of each leg, maintaining the bevel and all
-  // animated pivots. Front sofa and rear bed feet already rest on rugs.
-  const a=geo.attributes.position
-  let low=Infinity,indices=[]
-  for(let i=0;i<a.count;i++){
-   const x=a.getX(i),y=a.getY(i),z=a.getZ(i)
-   if(y>.052)continue
-   if(key==='l'&&tag===78&&x>.22&&y<.033 ||
-      key==='k'&&((tag===50||tag===54)&&y<.03||tag===5&&x>2.3&&z>7||tag===15&&y<.051) ||
-      key==='b'&&(tag===1&&z>4.7&&z<5.3&&y<.05||tag===15&&y<.051)){
-    low=Math.min(low,y);indices.push(i)
-   }
-  }
-  if(!indices.length)return
-  for(const i of indices)a.setY(i,a.getY(i)-low+.0185)
-  geo.computeBoundingBox();geo.computeBoundingSphere()
- }
  function frameSubset(geometry){
-  // The original dark metal part batches the window with the TV trim.
-  // Use only its window triangles while the rest of the room is hidden.
+  // The original metal batch includes two retired media accessories.
+  // The actual fixed casement is independent of every furnishing state.
   const index=geometry.index.array,position=geometry.attributes.position
   const ids=new Map(),triangles=[]
   for(let i=0;i<index.length;i+=3)if(position.getZ(index[i])>9.3){
@@ -173,92 +228,66 @@ export async function residence({renderer,assets,mats,canvas,root,camera,say,cha
  }
  function loadPart(key){
   return store.share('suite-room-'+key,async()=>{
-   const items=await store.model('suite-'+key)
-   const entries=items.map(({name,geometry})=>{
-    const tag=Number(name.slice(6))
-    const [id,finish]=parts[tag]
-    return {id,name:finish,tag,geo:geometry}
-   }).sort((a,b)=>a.tag-b.tag)
+   const files=['suite-'+key]
+   if(key==='b'||key==='l')files.push('suite-'+key+'-cloth')
+   if(key!=='b')files.push('suite-'+key+'-fixed')
+   const [{items},...sets]=await Promise.all([store.manifest('A-2-1-'+key),...files.map(store.model)])
+   const entries=sets.flat().map(({name,geometry,material:source})=>{
+    let item=items[name]
+    if(!item){
+     const tag=Number(name.slice(6)),[pivot,finish]=parts[tag]
+     const [kind,color]=finish.split(':')
+     item={name,pivot,kind,color,tag}
+    }
+    return {item,name,geometry,source}
+   })
    if(gpu){
-    const channels=new Set()
-    for(const {name} of entries){
-     const kind=name.split(':')[0]
-     if(kind==='oak'){channels.add('oak');channels.add('oak-n')}
-     if(kind==='cloth'){channels.add(clothMap(name));channels.add('linen-n');channels.add('linen-r')}
-     if(['oak','ceramic','metal','brass','paint','stone'].includes(kind))channels.add('oak-r')
+    const channels=new Set(),jobs=[]
+    const bind=(name,suffix='')=>jobs.push(store.texture(name,suffix).then(t=>{maps[name]=t}))
+    for(const name of ['alloy','alloy-n','alloy-orm'])bind(name)
+    if(key!=='d'){
+     for(const n of ['oak','oak-n','oak-r'])channels.add(n)
+     for(const name of ['lime','lime-n','lime-orm'])bind(name)
     }
-    await Promise.all([...channels].map(loadMap))
+    if(key==='b')jobs.push(store.texture('linen-n','-lo').then(t=>{maps.shadeNormal=t}))
+    for(const n of ['linen','linen-r'])channels.add(n)
+    if(key==='k')channels.add('linen-n')
+    else jobs.push(store.texture('sewn-'+key+'-n').then(t=>{fabricMaps.set(key,t)}))
+    await Promise.all([...jobs,...[...channels].map(loadMap)])
    }else await store.share('cpu-suite',softwareMaps)
-   const mobile=key==='b'?'bedding':key==='l'?'sofa':null
-   if(mobile){
-    const g=groups[mobile]
-    for(const mesh of await collection(store,'0-'+key,g.p))g.node.add(mesh)
-   }
-   // The same imported parts are animated only in the pilot suite.
-   if(key==='k'||key==='l'){
-    for(const mesh of await collection(store,'0-'+key,null,groups)){
-     groups[mesh.userData.joint].node.add(mesh)
-    }
-   }
-   for(const {id,name,tag,geo} of entries){
-   if(id===mobile||[6,9,11,13,16,20,24,28,32,34,90,92,94].includes(tag))continue
-   if(key==='k'&&[110,116].includes(tag))continue
-   if(key==='l'&&[91,93,95].includes(tag))geo.translate(-.013,0,0)
-   if(key==='l'&&tag===86)continue
-   if(id==='room'&&(key==='k'||key==='l'||key==='d'&&tag===59)){
-    const p=geo.attributes.position,idx=geo.index.array,keep=[]
-    // Remove the fixed console panels batched with wall slats, keep the contents.
-    if(key==='l'&&(tag===1||tag===15)){
-     for(let i=0;i<idx.length;i+=3){
-      const a=idx[i],b=idx[i+1],c=idx[i+2]
-      const y=(p.getY(a)+p.getY(b)+p.getY(c))/3
-      if(y<.68&&Math.min(p.getX(a),p.getX(b),p.getX(c))>3.132)continue
-      keep.push(a,b,c)
+   const mounts=[]
+   for(const {item,name,geometry,source} of entries){
+    const {pivot,tag,kind,position,asset}=item,g=groups[pivot]
+    const surface=material(item,source,geometry,key)
+    const mount=geo=>{
+     const mesh=new T.Mesh(geo,surface)
+     mesh.name=name;mesh.userData.tag=tag
+     if(asset){
+      mesh.userData.asset=asset
+      mesh.userData.assetTag=item.assetTag??tag
+      mesh.userData.source=item.donor||'Blender Cloth'
+      mesh.position.fromArray(position).sub(g.node.position)
+      mesh.rotation.y=item.yaw*Math.PI/180
      }
-     if(!keep.length)continue
-     geo.setIndex(keep)
+     mesh.castShadow=surface.depthWrite&&!surface.isMeshBasicMaterial
+     mesh.receiveShadow=true
+     if(kind==='tv')picture=mesh
+     if(item.rug&&gpu)store.rugs.set(key,mesh)
+     mounts.push([key==='d'&&pivot==='room'?frame:g.node,mesh])
     }
-    for(let i=0;i<p.count;i++){
-     const x=p.getX(i),y=p.getY(i),z=p.getZ(i)
-     if(key!=='k'&&x<3.5&&z>6.8&&z<8.65&&y>.681&&y<.79)p.setY(i,y-.0325)
-     if(key==='k'&&x<.77&&z>4.92&&z<7.68&&y>.918&&y<1.43){
-      p.setY(i,y-.033)
-      p.setZ(i,z+.235)
+    const shown=key==='d'&&tag===59?frameSubset(geometry):geometry
+    if(!gpu&&shown.attributes.position.count>768){
+     const flat=shown.toNonIndexed()
+     for(let start=0;start<shown.index.count;start+=768){
+      const chunk=new T.BufferGeometry()
+      for(const [field,attr] of Object.entries(flat.attributes)){
+       const size=attr.itemSize
+       chunk.setAttribute(field,new T.BufferAttribute(attr.array.subarray(start*size,(start+768)*size),size,attr.normalized))
+      }
+      mount(chunk)
      }
-    }
-    geo.computeBoundingBox();geo.computeBoundingSphere()
+    }else mount(shown)
    }
-
-   seatSupports(key,tag,geo)
-   const n=geo.attributes.position.count,count=geo.index.count
-  // Keep the CPU rasterizer's temporary vertex buffer bounded.
-  if(!gpu&&n>768){
-   const flat=geo.toNonIndexed()
-   for(let start=0;start<count;start+=768){
-    const chunk=new T.BufferGeometry()
-    for(const [key,attr] of Object.entries(flat.attributes)){
-     const size=attr.itemSize
-     chunk.setAttribute(key,new T.BufferAttribute(attr.array.subarray(start*size,(start+768)*size),size))
-    }
-    const part=new T.Mesh(chunk,material(name));part.userData.tag=tag;part.castShadow=part.material.depthWrite
-    part.receiveShadow=true;groups[id].node.add(part)
-   }
-   continue
-  }
-  const mesh=new T.Mesh(geo,material(name))
-  if(tag===60&&key==='k'){diningEmitter=mesh.material;diningColor=mesh.material.color.clone()}
-  mesh.userData.tag=tag
-  if(name.startsWith('tv'))picture=mesh
-  mesh.castShadow=mesh.material.depthWrite&&!mesh.material.isMeshBasicMaterial
-  mesh.receiveShadow=true
-  if(key==='d'&&id==='room'){
-   if(tag===59){
-    framePart=mesh;whole=geo;frameOnly=frameSubset(geo)
-    if(windowsOnly)mesh.geometry=frameOnly
-   }
-   frame.add(mesh)
-  }else groups[id].node.add(mesh)
- }
  // A concealed hinge belongs to its own leaf, and the drawer channels
  // travel with the drawer. Batch all the fittings of one pivot together.
  const hardware=new T.BoxGeometry()
@@ -280,23 +309,15 @@ export async function residence({renderer,assets,mats,canvas,root,camera,say,cha
   for(const [i,[x,y,z,w,h,d]] of pieces.entries())fittings.setMatrixAt(i,new T.Matrix4().makeScale(w,h,d).setPosition(x,y,z))
   fittings.receiveShadow=true
   fittings.raycast=()=>{}
-  g.node.add(fittings)
+  mounts.push([g.node,fittings])
  }
-   changed()
+   await store.prime?.(mounts.map(m=>m[1]))
+   for(const [node,mesh] of mounts)node.add(mesh)
+   changed(true)
   })
  }
  groups.bedding.kind='jump';groups.bedding.label='кровать'
- const lamps=new T.Group()
- let windowLight,kitchenLight
- if(gpu){
-  const lamp=(x,y,z,color,watts,radius)=>{
-   const light=new T.PointLight(color,watts,radius,1.7)
-   light.position.set(x,y,z);lamps.add(light);return light
-  }
-  kitchenLight=lamp(1.014,2.063,7.854,0xe3f2ff,3.81,4.28)
-  windowLight=lamp(4.344,2.15,9.046,0xe0efff,3.23,4.3)
-  assembly.add(lamps)
- }
+ const [kitchenLight,windowLight]=lamps.children
  // Reject misses before testing individual triangles. Bounds are in local
  // coordinates so cabinet and curtain transforms keep working as they move.
  assembly.traverse(m=>{if(m.isMesh)m.geometry.computeBoundingBox()})
@@ -334,7 +355,7 @@ export async function residence({renderer,assets,mats,canvas,root,camera,say,cha
   if(g.id.startsWith('closet')&&next)groups[g.id==='closet1'?'closet-1':'closet1'].goal=0
   g.goal=next
   if(g.kind==='screen')picture.material=next?screenOn:screenOff
-  globalThis.soundscape?.click?.(next)
+  globalThis.soundscape?.click?.(next,false,g.kind)
   changed()
   return true
  }
@@ -382,13 +403,12 @@ export async function residence({renderer,assets,mats,canvas,root,camera,say,cha
    for(let i=0;i<5;i++){velocity+=((goal-press)*265-velocity*13)*dt/5;press+=velocity*dt/5}
    if(Math.abs(groups.bedding.node.position.y+press)>.0001){groups.bedding.node.position.y=-press;dirty=true}
   }
-  lamps.visible=here
-  if(diningEmitter){
-   const fixture=lighting.fixtures?.find(f=>f.id==='dining')
-   diningEmitter.color.copy(diningColor).multiplyScalar(here&&fixture?lighting.practical*fixture.level:1)
+  for(const {output,lamp,tint} of emitters){
+   const fixture=lighting.fixtures?.find(f=>f.id===lamp)
+   output.copy(tint).multiplyScalar(here&&fixture?lighting.practical*fixture.level:1)
   }
   if(windowLight){
-   const daylight=([1,.63,.78,.56,.71,.035][climate]??1)*(lighting.daylight??1)
+   const daylight=here?([1,.63,.78,.56,.71,.035][climate]??1)*(lighting.daylight??1):0
    windowLight.intensity=daylight*(5.06-4.58*groups.curtain1.value)
    kitchenLight.intensity=4.08*daylight
   }
@@ -410,11 +430,12 @@ export async function residence({renderer,assets,mats,canvas,root,camera,say,cha
  return {load,detail,update,blocked,set(enabled,empty=false){
    open=assembly.visible=enabled||empty
    windowsOnly=empty
-   if(framePart)framePart.geometry=windowsOnly?frameOnly:whole
    for(const g of list)g.node.visible=!windowsOnly||g.kind==='curtain'||g.kind==='window'
    if(!enabled){target=null;here=false;control.hidden=point.hidden=true}
   },
   get drapes(){return open&&groups.curtain1.node.children.length>0},
+  get windowOpening(){return here?groups.casement.value:0},
+  get sashEdge(){return groups.casement.p[0]},
   get dimmer(){return open?groups.curtain1.value:0},land(){velocity=.83},
   use:()=>toggle(at(0,0)),click:(x,z)=>toggle(at(x,z)),get sag(){return press}}
 }

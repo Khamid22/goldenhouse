@@ -22,7 +22,7 @@ let current=route[0],pending=current,zoom=1,tx=0,ty=0,width,height
 const pan=$('pan'),frame=$('frame'),view=$('view'),pinBox=$('pins')
 // A direct plan or walk opens over the cover. Its thumbnail doubles as the
 // print preview. Load the gallery itself when it becomes the active surface.
-let galleryPending=/^#(?:apartment-1|plan-[1-8]|courtyard)$/.test(location.hash)
+let galleryPending=/^#(?:apartment-1|visit-[1-8]-[a-z](?:-detail|-dining)?|plan-[1-8]|courtyard)$/.test(location.hash)
 view.src=galleryPending?'golden/s10.webp':'golden/10.jpg'
 globalThis.showGallery=()=>{
  if(!galleryPending)return

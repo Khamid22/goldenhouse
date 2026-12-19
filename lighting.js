@@ -25,9 +25,8 @@ function luminaires(){
 export async function bindLighting({store,root,base,decor,mats,settings,changed}){
  const {manifest,lightMap}=await store.lighting('A-2-1')
  const weights={value:new T.Vector4(1,0,0,0)}
- const plan=manifest.meshes.slice()
- for(const [name,matrix,y,delta] of manifest.supports)plan.push([name,matrix,0,null,y,delta])
- const supports=[]
+ const plan=manifest.meshes.filter(r=>!r[0].startsWith('F'))
+ const rugPlans=manifest.meshes.filter(r=>r[0].startsWith('F'))
  const links=[],groups=[]
  const identity=new T.Matrix4(),color=new T.Color()
  const params=Object.assign(settings,{
@@ -95,7 +94,11 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed}
    source.onBeforeCompile.call(this,s,r)
    s.uniforms.layoutState=weights
    s.vertexShader='attribute float chart;varying vec3 layoutCoord;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
-    layoutCoord=vec3((modelMatrix*instanceMatrix*vec4(position,1.)).xz+vec2(37.5,32.),chart);`)
+    vec4 point=vec4(position,1.);
+    #ifdef USE_INSTANCING
+     point=instanceMatrix*point;
+    #endif
+    layoutCoord=vec3((modelMatrix*point).xz+vec2(37.5,32.),chart);`)
    const lighting=T.ShaderChunk.lights_fragment_maps.replace(
     'irradiance += lightMapIrradiance;',`
      if(layoutCoord.z>.5&&layoutCoord.x>=0.&&layoutCoord.x<=5.7&&layoutCoord.y>=1.34&&layoutCoord.y<=9.34){
@@ -151,23 +154,6 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed}
    for(const [name,matrix,gain,faces,y,delta] of rows){
     const k=Number(name.split('_')[1])
     skip.add(k)
-    if(!faces){
-     // The lower ring alone reaches the support plane. Other floors still
-     // use the original shared instancing buffers and unmodified geometry.
-     const geometry=mesh.geometry.clone(),p=geometry.attributes.position
-     let moved=0
-     for(let i=0;i<p.count;i++)if(Math.abs(p.getY(i)-y)<1e-5){p.setY(i,y+delta);moved++}
-     if(!moved)throw Error('Missing support ring '+name)
-     geometry.computeBoundingBox();geometry.computeBoundingSphere()
-     const unit=new T.InstancedMesh(geometry,mesh.material,1)
-     unit.name=name
-     unit.castShadow=mesh.castShadow;unit.receiveShadow=mesh.receiveShadow
-     mesh.getMatrixAt(k,identity);unit.setMatrixAt(0,identity)
-     mesh.getColorAt(k,color);unit.setColorAt(0,color)
-     unit.computeBoundingBox();unit.computeBoundingSphere()
-     unit.visible=params.active;mesh.parent.add(unit);supports.push(unit)
-     continue
-    }
     const geo=mesh.geometry.toNonIndexed()
     const uv=new T.BufferAttribute(new Float32Array(geo.attributes.position.count*2),2)
     const chart=new T.BufferAttribute(new Float32Array(geo.attributes.position.count),1)
@@ -203,8 +189,37 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed}
   if(queue.size)changed()
  }
 
+ // The sewn rugs share the same physical footprints as the virtual top
+ // planes in the bake. Clamp only the 17.5 mm rolled edge into each chart.
+ function attachRugs(){
+  for(let i=rugPlans.length-1;i>=0;i--){
+   const [name,matrix,gain,faces]=rugPlans[i]
+   const unit=store.rugs.get(name.startsWith('F9_')?'l':'b')
+   if(!unit)continue
+   const [,u0,v0,u1,v1,u2,v2]=faces.find(([side])=>side===2)
+   const geo=unit.geometry,p=geo.attributes.position
+   const uv=new T.BufferAttribute(new Float32Array(p.count*2),2)
+   const chart=new T.BufferAttribute(new Float32Array(p.count),1)
+   const saturate=v=>Math.max(0,Math.min(1,v))
+   for(let n=0;n<p.count;n++){
+    const x=saturate((p.getX(n)-18.5-matrix[12])/matrix[0]+.5)
+    const z=saturate((p.getZ(n)-matrix[14])/matrix[10]+.5)
+    uv.setXY(n,u0+(u1-u0)*z+(u2-u0)*x,v0+(v1-v0)*z+(v2-v0)*x)
+    chart.setX(n,p.getY(n)>.026?1:0)
+   }
+   geo.setAttribute('uv1',uv);geo.setAttribute('chart',chart)
+   const source=unit.material,material=receivingMaterial(source,name)
+   unit.material=material
+   unit.userData.atlas={layout:params.layout,gain,faces:[2]}
+   links.push({unit,source,material,gain})
+   params.receivers.push(name)
+   rugPlans.splice(i,1)
+   changed()
+  }
+ }
  let lastCount=0
  function update(active,loc,furnished,dimmer,weather){
+  if(active&&rugPlans.length)attachRugs()
   if(active&&lastCount!==decor.children.length){
    if(plan.length)install()
    pairEmitters()
@@ -217,7 +232,7 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed}
    for(const {mesh,original,remainder} of groups)Object.assign(mesh,active?remainder:original)
    if(!active)for(const p of slots)p.intensity=0
    for(const {unit} of links)unit.visible=active
-   for(const unit of supports)unit.visible=active
+
    if(!active)outputs(false)
    changed()
   }
@@ -252,5 +267,6 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed}
  }
  install()
  pairEmitters()
+ await store.prime?.(links.map(({unit})=>unit))
  return {update}
 }

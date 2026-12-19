@@ -35,13 +35,13 @@ function roomSurvey({T,layouts,objects,fixtures,world,camera,H,active}){
   if(e.code==='KeyG'&&!e.repeat&&active()&&!toggle.hidden&&!get('hud').hidden&&!e.ctrlKey&&!e.metaKey&&!e.altKey)switchMode()
  })
  function drawPlan(p,r){
-  const [a,b,x1,z1]=r.bounds,d='ov'.includes(r.id)?10.32:z1
-  const w=x1-a,h=d-b,rotate=h>w
+  const [a,b,x1,z1]=r.bounds,d=z1
+  const [sx,sz]=p.units,w=(x1-a)/sx,h=(d-b)/sz,rotate=h>w
   const W=rotate?plot.height:plot.width,D=rotate?plot.width:plot.height
   c.setTransform(1,0,0,1,0,0)
   if(rotate){c.translate(D,0);c.rotate(Math.PI/2)}
   const k=Math.min((W-32)/w,(D-28)/h)
-  const X=u=>(W-k*w)/2+(u-a)*k,Z=v=>(D-k*h)/2+(v-b)*k
+  const X=u=>(W-k*w)/2+(u-a)*k/sx,Z=v=>(D-k*h)/2+(v-b)*k/sz
   c.clearRect(0,0,W,D)
   c.fillStyle='#eeeae1';c.strokeStyle='#fff';c.lineWidth=5
   c.fillRect(X(a),Z(b),k*w,k*h);c.strokeRect(X(a),Z(b),k*w,k*h)
@@ -49,8 +49,8 @@ function roomSurvey({T,layouts,objects,fixtures,world,camera,H,active}){
    if(j!==r.id&&l!==r.id)continue
    const q=p.rooms.find(o=>o.id===(j===r.id?l:j)).bounds
    c.fillStyle='#294039'
-   if(q[0]===x1||q[2]===a)c.fillRect(X(q[0]===x1?x1:a)-4,Z(t-len/2),8,len*k)
-   else c.fillRect(X(t-len/2),Z(q[1]===z1?d:b)-4,len*k,8)
+   if(q[0]===x1||q[2]===a)c.fillRect(X(q[0]===x1?x1:a)-4,Z(t-len/2),8,len*k/sz)
+   else c.fillRect(X(t-len/2),Z(q[1]===z1?d:b)-4,len*k/sx,8)
   }
   for(const [i,o] of entries.entries()){
    const u=X(o.x-p.x),v=Z(o.z*p.s)
@@ -61,9 +61,9 @@ function roomSurvey({T,layouts,objects,fixtures,world,camera,H,active}){
   }
  }
  function describe(p,r,show){
-  const [a,b,x1,z1]=r.bounds,end='ov'.includes(r.id)?10.32:z1
-  entries=[...fixtures,...(show?objects:[])].filter(([name,x,z])=>x>=p.x+a&&x<p.x+x1&&z*p.s>=b&&z*p.s<end)
-   .map(([name,x,z,w,d])=>({name,x,z,w,d})).sort((a,b)=>b.w*b.d-a.w*a.d)
+  const [a,b,x1,z1]=r.bounds,end=z1
+  entries=[...fixtures,...(show?objects():[])].filter(([name,x,z])=>x>=p.x+a&&x<p.x+x1&&z*p.s>=b&&z*p.s<end)
+   .map(([name,x,z,w,d])=>({name,x,z,w:w/p.units[0],d:d/p.units[1]})).sort((a,b)=>b.w*b.d-a.w*a.d)
   selected=-1;panel.scrollTop=0
   get('surveyName').textContent=r.name
   get('usedArea').textContent=area(covered(entries))
@@ -87,7 +87,7 @@ function roomSurvey({T,layouts,objects,fixtures,world,camera,H,active}){
   toggle.hidden=!r
   if(!enabled||!r){panel.hidden=canvas.hidden=true;return}
   panel.hidden=canvas.hidden=false
-  roomId=loc.apt+'-'+loc.roomKey+'-'+show
+  roomId=loc.b+'-'+loc.floor+'-'+loc.apt+'-'+loc.roomKey+'-'+show
   if(previous!==roomId){previous=roomId;describe(p,r,show)}
   const W=innerWidth,D=innerHeight,k=Math.min(2,devicePixelRatio||1)
   if(canvas.width!==Math.round(W*k)||canvas.height!==Math.round(D*k)){
@@ -105,7 +105,7 @@ function roomSurvey({T,layouts,objects,fixtures,world,camera,H,active}){
   const labels=[]
   for(const [i,o] of entries.entries()){
    if(selected!==-1&&selected!==i)continue
-   const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>point(o.x+a*o.w/2,o.z+b*o.d/2))
+   const corners=[[-1,-1],[1,-1],[1,1],[-1,1]].map(([a,b])=>point(o.x+a*o.w*p.units[0]/2,o.z+b*o.d*p.units[1]/2))
    ctx.beginPath()
    for(let n=0;n<4;n++){
     let a=corners[n].clone(),b=corners[(n+1)%4].clone()

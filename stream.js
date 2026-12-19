@@ -21,7 +21,7 @@ export async function assetsFor(renderer){
   return r.arrayBuffer()
  }
  async function manifest(key){
-  return JSON.parse(new TextDecoder().decode(await bytes('rooms/'+key+'.json')))
+  return JSON.parse(new TextDecoder().decode(await bytes('rooms/'+key+'.json'+(!headless&&key==='suite'?'?v=release6a':!headless&&['collection','layout'].includes(key)?'?v=trace23':''))))
  }
  const layout=await manifest('layout')
  let textures
@@ -33,8 +33,8 @@ export async function assetsFor(renderer){
   const path='rooms/'+file+'.glb'
   // The local offline file already stores the original GLBs. The network
   // path losslessly unwraps the same GLBs before the normal Meshopt decode.
-  if(!headless&&typeof tourFile==='undefined'&&file.startsWith('suite-')){
-   const [raw,codec]=await Promise.all([bytes(path+'.zst'),share('transport',async()=>{
+  if(!headless&&typeof tourFile==='undefined'&&(file.startsWith('suite-')||file==='shared-suiteDuvet'||file==='shared-suiteLamp')){
+   const [raw,codec]=await Promise.all([bytes(path+'.zst'+(file.startsWith('suite-')?'?v=release6a':'')),share('transport',async()=>{
     const {ZSTDDecoder}=await import('./vendor/libs/zstddec.module.js')
     const decoder=new ZSTDDecoder()
     await decoder.init()
@@ -54,18 +54,33 @@ export async function assetsFor(renderer){
     return loader
    }),modelBytes(file)])
    const {scene}=await loader.parseAsync(data,'')
+   scene.updateMatrixWorld(true)
    const meshes=[]
    scene.traverse(node=>{
     if(!node.isMesh)return
-    node.geometry.computeBoundingBox()
-    node.geometry.computeBoundingSphere()
-    meshes.push({name:node.name,geometry:node.geometry})
+    let name=node.name,geometry=node.geometry
+    if(/^mesh_\d+/.test(name)&&file.startsWith('suite-')){
+     // gltfpack's child carries the position dequantisation matrix.
+     // Resolve it before parenting under the hinge or slider in the room.
+     name=node.parent.name
+     geometry=geometry.clone()
+     for(const [key,a] of Object.entries(geometry.attributes)){
+      const width=a.itemSize
+      const decoded=new T.BufferAttribute(new Float32Array(width*a.count),width)
+      for(let i=0;i<a.count;i++)for(let c=0;c<width;c++)decoded.setComponent(i,c,a.getComponent(i,c))
+      geometry.setAttribute(key,decoded)
+     }
+     geometry.applyMatrix4(node.matrixWorld)
+    }
+    geometry.computeBoundingBox()
+    geometry.computeBoundingSphere()
+    meshes.push({name,geometry,material:node.material})
    })
    return meshes
   })
  }
  function texture(name,suffix='',anisotropy=8){
-  const file='maps/'+name+suffix+'.ktx2'
+  const file='maps/'+name+suffix+'.ktx2'+(/^(linen|oak)-r$/.test(name)?'?v=release6a':'')
   return share(file,async()=>{
    const t=await textures.loadAsync(file)
    t.colorSpace=name==='field'||/-(n|r|orm)$/.test(name)?T.NoColorSpace:T.SRGBColorSpace
@@ -103,7 +118,7 @@ export async function assetsFor(renderer){
   }
  }
  async function inject(key,{geo,finish}){
-  const data=await bytes('rooms/'+key+'.bin')
+  const data=await bytes('rooms/'+key+'.bin'+(headless?'':'?v=trace23'))
   const size=new DataView(data).getUint32(0,true)
   const rows=JSON.parse(new TextDecoder().decode(new Uint8Array(data,4,size)))
   const dependencies=new Set(rows.map(r=>layout.shapes[r.shape]).filter(Boolean))
@@ -117,6 +132,7 @@ export async function assetsFor(renderer){
    m.instanceColor=new T.InstancedBufferAttribute(new Float32Array(3*count),3)
    if(classic)m.userData.classic=true
    m.userData.room=key
+   m.userData.row=i
    m.receiveShadow=true;m.castShadow=cast
    const values=new Float32Array(data,start,count*19)
    for(let j=0;j<count;j++){
@@ -132,7 +148,7 @@ export async function assetsFor(renderer){
  }
  async function lighting(layout){
   const stem='lighting/'+layout
-  const [data,lightMap]=await Promise.all([bytes(stem+'.bin'),textures.loadAsync(stem+'.ktx2')])
+  const [data,lightMap]=await Promise.all([bytes(stem+'.bin?v=release6a'),textures.loadAsync(stem+'.ktx2?v=release6a')])
   lightMap.colorSpace=T.NoColorSpace
   lightMap.channel=1
   lightMap.flipY=false
@@ -143,7 +159,8 @@ export async function assetsFor(renderer){
    throw Error('Invalid lighting atlas '+layout)
   return {manifest,lightMap}
  }
- return {bytes,gpu,headless,layout,model,texture,progressive,manifest,inject,share,lighting}
+ return {bytes,gpu,headless,layout,model,texture,progressive,manifest,inject,share,lighting,rugs:new Map(),
+  get refining(){for(const step of steps.values())if(step.task)return true;return false}}
 }
 
 // A scan is shared by every material listed here, at the same physical scale.
@@ -176,6 +193,7 @@ export async function surfaceMaps(store,mats){
  const refinePlaster=refinement(mats.plaster),refineBark=refinement(mats.bark)
  // Bark grooves need full colour even at window distances. The outdoor
  // colour refinement and the close-up normal can then arrive independently.
+ upgrades.limeDetail=()=>store.share('lime-detail',async()=>refinePlaster(await store.texture('lime-delta')))
  const bark=store.progressive('trunk',['preview','window','outside','near'],async step=>{
   const mat=mats.bark
   if(step==='outside'){
@@ -208,16 +226,14 @@ export async function surfaceMaps(store,mats){
   const name=key==='garage'?'cement':key==='facade'?'veins':key
   const levels=tiered.has(key)?['-lo','-mid','']:['-lo','']
   const load=store.progressive(key,levels,async suffix=>{
-   const [base,norm,orm,delta]=await Promise.all([
+   const [base,norm,orm]=await Promise.all([
     materials.some(a=>a[3])&&store.texture(name,suffix),
     store.texture(name+'-n',suffix),
-    store.texture(name+'-orm',suffix),
-    name==='lime'&&!suffix&&store.texture('lime-delta')])
-   if(delta)refinePlaster(delta)
+    store.texture(name+'-orm',suffix)])
    for(const [id,strength,rough,replace] of materials){
     const mat=mats[id]
     if(!mat?.isMeshStandardMaterial)continue
-    if(id==='wood'&&timberReady)continue
+    if(id==='wood'&&(timberReady||suffix))continue
     const initial=!mat.normalMap
     if(replace)mat.map=base
     mat.normalMap=norm;mat.normalScale.setScalar(strength)
@@ -238,6 +254,12 @@ export async function surfaceMaps(store,mats){
   const [normal,orm]=await Promise.all([store.texture('parquet-n','-lo'),store.texture('parquet-orm','-lo')])
   wood.normalMap=normal;wood.normalScale.setScalar(.12)
   wood.aoMap=wood.roughnessMap=orm;wood.aoMapIntensity=.43;wood.roughness=.97
+  // Resolve the slat roughness across the square. The pergola's own
+  // close-range timber overrides this set as before.
+  upgrades.bench=()=>store.share('bench-roughness',async()=>{
+   const orm=await store.texture('parquet-orm')
+   if(!timberReady)wood.aoMap=wood.roughnessMap=orm
+  })
   upgrades.timber=()=>store.share('exterior-timber',async()=>{
    const [n,r]=await Promise.all([store.texture('timber-n'),store.texture('timber-orm')])
    // Undo the channel expansion from the encoder in the existing material
