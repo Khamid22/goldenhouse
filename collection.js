@@ -227,11 +227,67 @@ function unpack(buffer,gpu){
  if(p!==buffer.byteLength)throw Error('Furniture record length')
  return {groups,size:meta.size}
 }
+// Flat 1's cloth-simulated bedding, fitted to the catalogue beds of the other
+// flats. `fit` takes the pilot bed (metres in flat 1) to the bed model's own
+// frame: width scale about the bed axis, lift, where the pillows' backs
+// rest, and length scale. A bed keeps its frame, and its own mattress
+// unless `mattress` brings the pilot one.
+const draped={
+ '4-b':{bed:'fjord',drop:['quilt','throw','rust','flax','shell'],fit:[1.077,-.035,-.87,1],
+  tint:{Laurel_throw:0x6c7a62,Linen_A:0xc9bfa6,Linen_B:0x8c987f}},
+ '6-b':{bed:'willow',drop:['quilt','throw','rust','flax','fern','biscuit'],fit:[1.119,-.03,-.93,1],
+  tint:{Laurel_throw:0xa9735c,Linen_A:0xcfc3ab,Linen_B:0xc08f79}},
+ '7-b':{bed:'garden',drop:['quilt','throw','rust','flax','shell','fern'],fit:[1.161,-.03,-.96,1],
+  tint:{Laurel_throw:0xb48f4f,Linen_A:0xcabfa5,Linen_B:0x8c987f}},
+ '2-b':{bed:'gaudi',drop:['quilt','throw','rust','flax','shell'],fit:[1.3,-.02,-.93,1],
+  tint:{Laurel_throw:0x62768a,Linen_A:0xcdc2aa,Linen_B:0x8a9aa8}},
+ '1-b':{bed:'stanley',drop:['quilt','throw','rust','percale'],mattress:true,fit:[1.063,-.01,-1,1.1],
+  tint:{Laurel_throw:0x5f7388,Linen_A:0xcdc2aa,Linen_B:0xc9a05c}},
+ '5-b':{bed:'opera',drop:['quilt','throw','rust','percale'],mattress:true,fit:[1.09,-.01,-.9,1],
+  tint:{Laurel_throw:0x62768a,Linen_A:0xcdc2aa,Linen_B:0xb98672}}
+}
+const drapedPieces=['Cotton_sateen','Laurel_throw','Oxford_A','Oxford_B','Linen_A','Linen_B','Muslin_mattress']
+function bedding(store){
+ return store.share('draped-bedding',async()=>{
+  const [{items},set,linen,rough,folds]=await Promise.all([store.manifest('A-2-1-b'),store.model('suite-b-cloth'),
+   store.texture('linen','',4),store.texture('linen-r','',4),store.texture('sewn-b-n')])
+  // Woven albedo and roughness repeat in metres on the second UV set. The
+  // baked folds stay on the seam islands of the first.
+  const tiled=t=>{const c=t.clone();c.channel=2;return c}
+  const weave=tiled(linen),orm=tiled(rough)
+  return drapedPieces.map(name=>{
+   const {geometry,material:source}=set.find(m=>m.name===name),item=items[name]
+   const uv=item.weaveUV===1?geometry.attributes.uv1:geometry.attributes.uv
+   const v=new T.BufferAttribute(new Float32Array(2*uv.count),2)
+   for(let i=0;i<uv.count;i++)v.setXY(i,uv.getX(i)*item.uvScale[0],uv.getY(i)*item.uvScale[1])
+   geometry.setAttribute('uv2',v)
+   return {name,geometry,item,surface(hex){
+    const m=source.clone()
+    m.color.setHex(hex??parseInt(item.color,16))
+    m.side=T.DoubleSide
+    m.sheen=item.sheen??.64;m.sheenRoughness=item.sheenRoughness??.68
+    m.vertexColors=!!geometry.attributes.color
+    m.roughness=1;m.metalness=0
+    m.normalMap=folds;m.normalScale.setScalar(1.32)
+    m.map=weave;m.aoMap=m.roughnessMap=m.metalnessMap=orm;m.aoMapIntensity=.49
+    // A pigment coat attenuates the weave's reflectance variation, as in flat 1.
+    m.onBeforeCompile=shader=>{
+     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
+      T.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;','diffuseColor.rgb*=.60+.42*sampledDiffuseColor.rgb;'))
+    }
+    m.customProgramCacheKey=()=>'weave'
+    return m
+   }}
+  })
+ })
+}
 export async function collection(store,key,pivot=null,hinges=null){
  const layout=await store.share('collection',()=>store.manifest('collection'))
  const rows=layout[key]||[]
  if(!rows.length)return []
  const batch=new Map()
+ // ?beds=plain keeps the catalogue bedding, for comparison.
+ const drapes=[],plainBeds=new URLSearchParams(globalThis.location?.search||'').get('beds')==='plain'
  function map(name){
   if(store.headless)return null
   return store.share('weave-'+name,async()=>{
@@ -343,11 +399,14 @@ export async function collection(store,key,pivot=null,hinges=null){
   const transform=new T.Matrix4().makeRotationY((1-d)*Math.PI/2)
     .scale(new T.Vector3(w/size[0],h/size[1],l/size[2])).setPosition(x,y,z)
   if(pivot)transform.setPosition(x+18.5-pivot[0],y-pivot[1],z-pivot[2])
+  const drape=store.gpu&&!store.headless&&!pivot&&!hinges&&!plainBeds&&draped[key]?.bed===name?draped[key]:null
+  if(drape)drapes.push([drape,transform])
   for(const [label,src] of groups){
    const [joint,finish]=label.includes('@')?label.split('@'):['',label]
    if(finish==='vitrine'&&!store.gpu)continue
    const leaf=joint&&(key==='0-k'||key==='0-l')
    if(hinges&&!leaf)continue
+   if(drape?.drop.includes(finish))continue
    if(name==='kitchen06'&&w>2.8&&finish.startsWith('hob'))continue
    // Keep oven and sink bays at their designed widths. Only stretch the centre storage.
    let geo=src
@@ -374,7 +433,19 @@ export async function collection(store,key,pivot=null,hinges=null){
    batch.get(geo).transforms.push(pose)
   }
  }
- return Promise.all(Array.from(batch,async([geo,{finish,joint,interactive,transforms}])=>{
+ const cloths=drapes.length?bedding(store).then(pieces=>drapes.flatMap(([{fit:[sx,dy,back,sz],tint,mattress},pose])=>{
+  const seat=pose.clone().multiply(new T.Matrix4().makeScale(sx,1,sz).setPosition(-4.4105*sx,dy,back-1.528*sz))
+  return pieces.filter(p=>mattress||p.name!=='Muslin_mattress').map(({name,geometry,surface})=>{
+   const mesh=new T.InstancedMesh(geometry,surface(tint?.[name]),1)
+   mesh.name='draped '+name
+   mesh.setMatrixAt(0,seat);mesh.setColorAt(0,new T.Color(0xffffff))
+   mesh.castShadow=mesh.receiveShadow=true
+   mesh.userData.room=key;mesh.userData.joint=''
+   mesh.computeBoundingBox();mesh.computeBoundingSphere()
+   return mesh
+  })
+ })):[]
+ return (await Promise.all([cloths,...Array.from(batch,async([geo,{finish,joint,interactive,transforms}])=>{
   const accent={
    '3-b':{biscuit:'oliva',quilt:'flax',rust:'fern'},'5-l':{damask:'wine',shell:'biscuit'},
    '2-l':{ink:'indigo'},
@@ -406,5 +477,5 @@ export async function collection(store,key,pivot=null,hinges=null){
   mesh.userData.room=key;mesh.userData.joint=joint;mesh.userData.classic=!!(interactive&&!pivot&&!hinges)
   mesh.computeBoundingBox();mesh.computeBoundingSphere()
   return mesh
- }))
+ })])).flat()
 }

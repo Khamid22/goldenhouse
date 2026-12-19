@@ -1,4 +1,4 @@
-import {collection} from './collection.js?v=trace23i'
+import {collection} from './collection.js?v=trace23v'
 import * as T from './vendor/three.module.min.js'
 import {trueSize,WALL} from './truesize.js?v=4'
 import {grain as surfaceGrain} from './grain.js'
