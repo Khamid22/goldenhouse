@@ -1,6 +1,6 @@
 import {collection} from './collection.js?v=trace23v'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=4'
+import {trueSize,WALL} from './truesize.js?v=5'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -3030,7 +3030,8 @@ publicRealm()
    for(let d of [-1,1]){
     box(s*(end-.048),1.534,.432*d,.026,2.782,.022,0xbba673,'brass')
     box(s*(end-.031),1.534,.455*d,.023,2.771,.015,0xffedcf,'light')
-    glow(s*(end-.052),1.534,.478*d,.579,3.32,-s*PI/2,0,0xcd8752)
+    // 5 mm proud of the stone: on its face the halo fought it for depth and flickered.
+    glow(s*(end-.057),1.534,.478*d,.579,3.32,-s*PI/2,0,0xcd8752)
    }
    box(s*(end-.091),1.683,0,.113,.342,.086,0x8c7253,'brass')
    for(let k of [-1,1]){
@@ -3138,7 +3139,18 @@ publicRealm()
    box(x,y,front,.72+2*d,h,2*d,c)
    box(s*2.28,y,(front-2.3)/2,2*d,h,front+2.3,c)
  }
- partition(s*(ground?18.38:18.48),0,.11,19.13)
+ // The end wall in three lengths: the corridor's own stays where it is, the
+ // other two belong to the flats on either side and move with them when a
+ // flat is drawn at true size. One length would shear across the corridor
+ // and cover the stone panel and its lamp.
+ if(ground)partition(s*18.38,0,.11,19.13)
+ else{
+  // Skirting and cornice project 38 mm past each length: keep the corridor's
+  // inside the entrance walls, short of where the flats begin.
+  const X=s*18.48,half=WALL-.04,far=9.565
+  partition(X,0,.11,2*half)
+  for(const t of [-1,1])partition(X,t*(far+half+.001)/2,.11,far-half-.001)
+ }
  }
  hit(0,-9.54,37,.27);hit(0,9.54,37,.27)
  function spot(x,z){
@@ -5940,7 +5952,8 @@ function trueFlats(){
  // out of the picture from its rooms, rather than have a window face the
  // inside of a wall. It still casts its shadow.
  const hide=inside<0?-1:real.clash(focus,inside)[0]??-1
- if(real.update(max(focus,0),floorIndex*H,mask,hide)){
+ // On the landing its lounge keeps its own walls (see truesize.js).
+ if(real.update(max(focus,0),floorIndex*H,mask,hide,inside<0)){
   renderer.shadowMap.needsUpdate=true;roomVersion++
   // The building's ceiling follows the slots. Give each true-size flat its own.
   if(!trueLid){
