@@ -6954,11 +6954,11 @@ function cameraPose(dt,support){
 // A depth-reprojected shutter uses the previous pose, never the previous colour.
 // No history trails on swinging doors, or jitter while reading wall labels.
 const composed=new T.WebGLRenderTarget(1,1,{depthBuffer:false,type:hdr?T.HalfFloatType:T.UnsignedByteType})
-const finish=ctx?await (await import('./camera-finish.js?v=2')).cameraFinish(renderer,scene,camera,rt,mobile):null
+const finish=ctx?await (await import('./camera-finish.js?v=3')).cameraFinish(renderer,scene,camera,rt,mobile):null
 const finalPass=new T.Scene(),previous=new T.Matrix4(),current=new T.Matrix4(),inverse=new T.Matrix4()
 let historyReady=false
 const optics={...uniforms,source:{value:composed.texture},surface:{value:rt.texture},reproject:{value:new T.Matrix4()},
- lensFx:{value:new T.Vector4()},displayFx:{value:new T.Vector4()}}
+ lensFx:{value:new T.Vector4()},displayFx:{value:new T.Vector4()},settle:{value:0}}
 const lensMaterial=new T.ShaderMaterial({uniforms:optics,depthTest:false,depthWrite:false,
  vertexShader:shader.vertexShader,
  fragmentShader:`
@@ -6968,28 +6968,31 @@ const lensMaterial=new T.ShaderMaterial({uniforms:optics,depthTest:false,depthWr
  uniform mat4 reproject;
  uniform vec4 lensFx,displayFx;
  uniform vec2 sampleShift;
+ uniform float settle;
  vec3 sampleAt(vec2 uv){return texture2D(source,uv).rgb;}
 
  void main(){
   vec2 q=2.*coord-1.;
   float r2=dot(q*q,displayFx.xy);
-  vec2 uv=.5+.5*q*(1.+lensFx.x*(r2-1.))-pixel*sampleShift;
+  // The resolved image sits on the unjittered grid. Depth and the emitter
+  // mask stay where the subpixel shift drew them.
+  vec2 plain=.5+.5*q*(1.+lensFx.x*(r2-1.)),uv=plain-pixel*sampleShift,still=mix(uv,plain,settle);
   vec2 x=vec2(pixel.x,0.),y=vec2(0.,pixel.y);
-  vec3 c=sampleAt(uv),n=sampleAt(uv+y),s=sampleAt(uv-y),e=sampleAt(uv+x),w=sampleAt(uv-x);
+  vec3 c=sampleAt(still),n=sampleAt(still+y),s=sampleAt(still-y),e=sampleAt(still+x),w=sampleAt(still-x);
   vec3 mean=(n+s+e+w)*.25;
   vec3 lo=min(min(n,s),min(e,w)),hi=max(max(n,s),max(e,w));
   float range=luminance(max(hi,c)-min(lo,c));
   c+=clamp(c-mean,-.052,.052)*lensFx.z*(1.-smoothstep(.115,.42,range));
   if(lensFx.y>0.){
    float z=texture2D(depthImg,uv).r;
-   vec4 old=reproject*vec4(uv*2.-1.,z*2.-1.,1.);
-   vec2 motion=(old.xy/max(.001,old.w)*.5+.5-uv)*lensFx.y;
+   vec4 old=reproject*vec4(still*2.-1.,z*2.-1.,1.);
+   vec2 motion=(old.xy/max(.001,old.w)*.5+.5-still)*lensFx.y;
    float pixels=length(motion/pixel);
    motion*=min(1.,displayFx.w/max(.001,pixels));
    if(pixels>.38&&old.w>0.){
     vec2 dir=motion*.41;
-    vec3 trail=sampleAt(uv-dir)+sampleAt(uv+dir);
-    trail+=sampleAt(uv-dir*.47)+sampleAt(uv+dir*.47);
+    vec3 trail=sampleAt(still-dir)+sampleAt(still+dir);
+    trail+=sampleAt(still-dir*.47)+sampleAt(still+dir*.47);
     c=mix(c,trail*.25,.58*smoothstep(.38,1.55,pixels));
    }
   }
@@ -7004,19 +7007,22 @@ let previousRT,currentRT,sequence=0,taa=false,continuous=false,traceValid=false
 const subpixel=new T.Vector2()
 const temporal={
  colorBuffer:{value:composed.texture},depthImg:uniforms.depthImg,pixel:uniforms.pixel,
- history:{value:null},reproject:optics.reproject,weight:{value:0}}
+ history:{value:null},reproject:optics.reproject,weight:{value:0},steady:{value:0},settle:optics.settle,sampleShift:uniforms.sampleShift}
 const temporalMaterial=new T.ShaderMaterial({depthWrite:false,depthTest:false,uniforms:temporal,vertexShader:shader.vertexShader,
  fragmentShader:`
  varying vec2 coord;
  uniform sampler2D colorBuffer,depthImg,history;
  uniform mat4 reproject;
- uniform float weight;
- uniform vec2 pixel;
+ uniform float weight,steady,settle;
+ uniform vec2 pixel,sampleShift;
  void main(){
-   vec2 p=coord,dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
+   // History is kept on the unjittered grid: read this frame where its
+   // subpixel shift drew the pixel. A still view then lands on the same
+   // texel every frame and settles, instead of outlines shimmering.
+   vec2 p=coord-pixel*sampleShift*settle,dx=vec2(pixel.x,0.),dy=vec2(0.,pixel.y);
    float z=texture2D(depthImg,p).r;
    vec3 c=texture2D(colorBuffer,p).rgb;
-   vec4 old=reproject*vec4(p*2.-1.,z*2.-1.,1.);
+   vec4 old=reproject*vec4(coord*2.-1.,z*2.-1.,1.);
    vec3 at=old.xyz/max(.0001,old.w)*.5+.5;
    if(weight>0.&&old.w>0.&&all(greaterThan(at.xy,vec2(.001)))&&all(lessThan(at.xy,vec2(.999)))){
     vec4 h=texture2D(history,at.xy);
@@ -7025,9 +7031,11 @@ const temporalMaterial=new T.ShaderMaterial({depthWrite:false,depthTest:false,un
     vec3 lower=min(c,min(min(u,d),min(l,r))),upper=max(c,max(max(u,d),max(l,r)));
     vec3 past=clamp(h.rgb,lower,upper);
     float disocclusion=smoothstep(.014,.058,abs(h.a-sqrt(max(0.,1.-at.z))));
-    float motion=length((at.xy-p)/pixel);
+    float motion=length((at.xy-coord)/pixel);
     float diff=length(h.rgb-past);
-    float s=weight*(1.-.67*smoothstep(2.,21.,motion))*(1.-smoothstep(.055,.27,diff));
+    // Hold more history while the view is at rest, the usual amount in motion.
+    float hold=mix(max(weight,steady),weight,smoothstep(.06,.7,motion));
+    float s=hold*(1.-.67*smoothstep(2.,21.,motion))*(1.-smoothstep(.055,.27,diff));
     c=mix(c,past,s*(1.-disocclusion));
    }
    gl_FragColor=vec4(c,sqrt(max(0.,1.-z)));
@@ -7035,6 +7043,9 @@ const temporalMaterial=new T.ShaderMaterial({depthWrite:false,depthTest:false,un
 taaPass.add(new T.Mesh(new T.PlaneGeometry(2,2),temporalMaterial))
 const fullQuality=()=>cfg.quality==='high'||cfg.quality==='ultra'
 const classicLook=new URLSearchParams(globalThis.location?.search||'').get('look')==='classic'
+// The resolve settles on a still view, so outlines stop shimmering.
+// ?taa=plain or ?look=classic keeps the earlier resolve for comparison.
+const steadyResolve=!classicLook&&new URLSearchParams(globalThis.location?.search||'').get('taa')!=='plain'
 const adaptiveHigh=(w,h)=>cfg.quality==='auto'&&!constrained&&!mobile&&autoScale===1&&w*h<=2400000
 function prepareImage(w,h){
  const adaptive=adaptiveHigh(w,h)
@@ -7066,6 +7077,7 @@ function resolveImage(){
  if(!taa){optics.source.value=composed.texture;return}
  temporal.history.value=previousRT.texture
  temporal.weight.value=historyReady&&continuous&&rig.settled?(fullQuality()?.674:.52):0
+ temporal.steady.value=steadyResolve?.9:0
  renderer.setRenderTarget(currentRT);renderer.render(taaPass,ortho)
  optics.source.value=currentRT.texture
  continuous=traceValid=true
@@ -7073,7 +7085,12 @@ function resolveImage(){
 }
 
 function finishFrame(dt){
+ // Reproject between unjittered views, matching the resolved history.
+ const lens=camera.projectionMatrix.elements,shiftX=lens[8],shiftY=lens[9]
+ if(steadyResolve)lens[8]=lens[9]=0
  current.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse)
+ lens[8]=shiftX;lens[9]=shiftY
+ optics.settle.value=taa&&steadyResolve?1:0
  inverse.copy(current).invert()
  optics.reproject.value.multiplyMatrices(previous,inverse)
  previous.copy(current)
@@ -7163,7 +7180,7 @@ function finishFrame(dt){
  // Contact reflections read the last resolved frame and its view.
  const traced=taa&&traceValid&&!!previousRT&&!eco&&classicLook===false
  uniforms.traceOn.value=traced?1:0
- uniforms.lacquer.value=classicLook?0:1
+ uniforms.lacquer.value=classicLook?0:.4
  if(traced){uniforms.traceMap.value=previousRT.texture;uniforms.traceMatrix.value.copy(previous)}
  renderer.setRenderTarget(composed);renderer.render(pass,ortho)
  // Translucent streams test the current depth buffer but are neither reflected
