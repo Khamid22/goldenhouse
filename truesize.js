@@ -61,6 +61,22 @@ export function trueSize(T,{blocks,layouts,flats,trees=true,collapse=true}){
  // z: their building, w: a hidden building + 1, or -1 on the landing. A plain object, because three.js keeps those by
  // reference when it clones a material's uniforms, so every program sees it.
  const gate={x:0,y:0,z:0,w:0},uniform={value:gate}
+ // Pack only the active plans. Usually one room or the two sides of the hall
+ // are visible. One short loop replaces a copy of each test per apartment
+ // in every material, including each variant of the shadow shader.
+ const plans={value:new Float32Array(4+16*Math.max(1,list.length))}
+ function packPlans(){
+  const a=plans.value
+  let j=4
+  for(const f of list)if(on(f)){
+   a.set([f.x0-MARGIN,f.x1+MARGIN,f.s,f.i,
+    f.e,f.t,f.kx,f.kz,
+    f.sx0,f.sx1,f.t>WALL?f.cut:-100,WALL-span(f)-.3,
+    left(f),right(f),WALL+(REACH-f.t)*f.kz,0],j)
+   j+=16
+  }
+  a[0]=j/4
+ }
  // xyz: where the visitor's eye is drawn, w: the flat it is inside + 1.
  const eye={x:0,y:0,z:0,w:0},sight={value:eye}
  const on=f=>(gate.x>>f.i&1)===1
@@ -101,19 +117,24 @@ export function trueSize(T,{blocks,layouts,flats,trees=true,collapse=true}){
 #define TRUE_SIZE_MAP
 uniform vec4 trueGate;
 uniform vec4 trueEye;
+uniform vec4 truePlans[${plans.value.length/4}];
 // On the landing: a position in its lounge, which stays as built.
 bool trueLounge(vec2 l){return trueGate.w<-.5&&l.y>0.&&abs(l.x)<${n(LOUNGE)};}
-// The gated flat that owns a slot position in building coordinates, or -1.
-int trueOwner(vec2 l,int mask){
+// The row offset is carried unchanged through the entire instance.
+int trueOwner(vec2 l){
  if(trueLounge(l))return -1;
- ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(f.x0-MARGIN)}&&l.x<${n(f.x1+MARGIN)}&&l.y*${n(f.s)}>${f.t>WALL?`(l.x>${n(f.sx0)}&&l.x<${n(f.sx1)}?${n(WALL)}:${n(BACK)})`:n(WALL)})return ${f.i};`).join('\n ')}
+ for(int j=1;j<int(truePlans[0].x);j+=4){
+  vec4 bounds=truePlans[j],cut=truePlans[j+2];
+  if(l.x<=bounds.x||l.x>=bounds.y)continue;
+  float face=cut.z>0.&&(l.x<=cut.x||l.x>=cut.y)?${n(BACK)}:${n(WALL)};
+  if(l.y*bounds.z>face)return j;
+ }
  return -1;
 }
-// That flat's map, also for points just outside its slot.
-vec2 trueApply(int i,vec2 l,out vec2 k){
- k=vec2(1.);
- ${list.map(f=>`if(i==${f.i}){k=vec2(${n(f.kx)},${n(f.kz)});return vec2(${n(f.e)}+(l.x-${n(f.e)})*k.x,${n(f.s)}*(${n(WALL)}+(abs(l.y)-${n(f.t)})*k.y));}`).join('\n ')}
- return l;
+vec2 trueApply(int j,vec2 l,out vec2 k){
+ vec4 plan=truePlans[j+1];
+ k=plan.zw;
+ return vec2(plan.x+(l.x-plan.x)*k.x,truePlans[j].z*(${n(WALL)}+(abs(l.y)-plan.y)*k.y));
 }
 // Building frame of a block: xy origin, zw cos and sin.
 vec4 trueFrame(int b){
@@ -137,9 +158,13 @@ bool trueDoor(float e,float s,vec2 p,float y){
 // Lighting pass: a drawn position in building coordinates, back to slot space.
 vec2 slotAt(vec2 l,float y){
  if(!trueLevel(y)||trueLounge(l))return l;
- int mask=int(trueGate.x+.5),home=int(trueEye.w+.5)-1;
- float zr;
- ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(left(f)-SLACK)}&&l.x<${n(right(f)+SLACK)}){zr=l.y*${n(f.s)};if(zr>${n(WALL)}${f.t>WALL?`||(home==${f.i}&&zr>${n(WALL-span(f)-.3)}&&!trueDoor(${n(f.e)},${n(f.s)},l,y))`:''})return vec2(${n(f.e)}+(l.x-${n(f.e)})*${n(1/f.kx)},${n(f.s)}*(${n(f.t)}+(zr-${n(WALL)})*${n(1/f.kz)}));}`).join('\n ')}
+ for(int j=1;j<int(truePlans[0].x);j+=4){
+  vec4 bounds=truePlans[j+3],info=truePlans[j],plan=truePlans[j+1],cut=truePlans[j+2];
+  if(l.x<=bounds.x-${n(SLACK)}||l.x>=bounds.y+${n(SLACK)})continue;
+  float zr=l.y*info.z;
+  if(zr>${n(WALL)}||(cut.z>0.&&trueEye.w==info.w+1.&&zr>cut.w&&!trueDoor(plan.x,info.z,l,y)))
+   return vec2(plan.x+(l.x-plan.x)/plan.z,info.z*(plan.y+(zr-${n(WALL)})/plan.w));
+ }
  return l;
 }
 // Assign an entire instance to its origin's flat, or leave it in the building.
@@ -151,7 +176,7 @@ vec3 toTrue(vec3 origin,vec3 p,out vec2 scale,out float zone){
  vec4 f=trueFrame();
  vec2 d=origin.xz-f.xy,l=${local},k;
  if(abs(l.x)>${n(HALF)}||abs(l.y)>${n(DEPTH)})return p;
- int i=trueOwner(l,int(trueGate.x+.5));
+ int i=trueOwner(l);
  if(i<0)return p;
  d=p.xz-f.xy;l=${local};
  vec2 m=trueApply(i,l,k);
@@ -167,25 +192,26 @@ bool trueInside(vec3 p){
  if(trueGate.x<.5||p.y<trueGate.y+${n(FLOOR)}||p.y>trueGate.y+${n(LID)})return false;
  vec4 f=trueFrame();
  vec2 d=p.xz-f.xy,l=${local};
- int mask=int(trueGate.x+.5),home=int(trueEye.w+.5)-1;
- float zr;
  if(trueLounge(l))return false;
- ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(left(f)+EDGE)}&&l.x<${n(right(f)-EDGE)}){zr=l.y*${n(f.s)};if(zr>${n(WALL+NEAR)}&&zr<${n(WALL+(REACH-f.t)*f.kz)})return true;${f.t>WALL?`if(home==${f.i}&&zr<=${n(WALL+NEAR)}&&zr>${n(WALL-span(f)-.3)})return !trueDoor(${n(f.e)},${n(f.s)},l,p.y);`:''}}`).join('\n ')}
+ for(int j=1;j<int(truePlans[0].x);j+=4){
+  vec4 bounds=truePlans[j+3],info=truePlans[j],cut=truePlans[j+2];
+  if(l.x<=bounds.x+${n(EDGE)}||l.x>=bounds.y-${n(EDGE)})continue;
+  float zr=l.y*info.z;
+  if(zr>${n(WALL+NEAR)}&&zr<bounds.z)return true;
+  if(cut.z>0.&&trueEye.w==info.w+1.&&zr<=${n(WALL+NEAR)}&&zr>cut.w)
+   return !trueDoor(truePlans[j+1].x,info.z,l,p.y);
+ }
  return false;
 }
-// True for a piece of a flat, at its slot position p, that is not drawn: its
-// passage, and its rooms beside the passage unless seen from inside the flat
-// (and there not where the landing shows through the entrance).
-bool trueShed(vec3 p,int owner){
- if(!trueLevel(p.y))return false;
- vec4 f=trueFrame();
+// The discarded part of a shortened room can only be seen from inside,
+// outside the sight lines through its entrance.
+bool trueShed(vec3 p,int j){
+ if(!trueLevel(p.y)||j<1||j>=int(truePlans[0].x))return false;
+ vec4 f=trueFrame(),info=truePlans[j],cut=truePlans[j+2];
  vec2 d=p.xz-f.xy,l=${local},k;
- int home=int(trueEye.w+.5)-1;
- ${list.filter(f=>f.t>WALL).map(f=>`if(owner==${f.i}&&l.y*${n(f.s)}<${n(f.cut)}){
-  if(home!=${f.i}||(l.x>${n(f.sx0)}&&l.x<${n(f.sx1)}))return true;
-  return trueDoor(${n(f.e)},${n(f.s)},trueApply(${f.i},l,k),p.y);
- }`).join('\n ')}
- return false;
+ if(l.y*info.z>=cut.z)return false;
+ if(trueEye.w!=info.w+1.||(l.x>cut.x&&l.x<cut.y))return true;
+ return trueDoor(truePlans[j+1].x,info.z,trueApply(j,l,k),p.y);
 }
 // On the landing: true for the part of a true-size flat, given in slot
 // space, that would be drawn inside the lounge.
@@ -208,7 +234,7 @@ bool trueHidden(vec3 p){
 `
  if(active){
   const C=T.ShaderChunk
-  // xyz: unmodified position, w: 0 building, 1 unmanaged, 2+ flat index.
+  // xyz: unmodified position, w: 0 building, 1 unmanaged, 2+ plan row.
   const varying='\n#ifndef TRUE_SIZE_VARYING\n#define TRUE_SIZE_VARYING\nvarying vec4 vTrue;\nvec3 trueWorld;\n#endif\n'
   C.common=glsl+varying+C.common
   // A true-size flat is wider and deeper than its slot, so the building's
@@ -275,7 +301,7 @@ if ( trueScale != vec2( 1.0 ) ) {
 	#else
 	worldPosition.xyz = toTrue( worldPosition.xyz );
 	#endif`)
-  for(const shader of Object.values(T.ShaderLib)){shader.uniforms.trueGate=uniform;shader.uniforms.trueEye=sight}
+  for(const shader of Object.values(T.ShaderLib)){shader.uniforms.trueGate=uniform;shader.uniforms.trueEye=sight;shader.uniforms.truePlans=plans}
   // Bounds are in slot space. Grow any sphere that can reach a moved zone.
   const hit=T.Frustum.prototype.intersectsSphere,sphere=new T.Sphere()
   T.Frustum.prototype.intersectsSphere=function(s){
@@ -319,7 +345,7 @@ if ( trueScale != vec2( 1.0 ) ) {
   return [f.i,hits]
  }))
  return {
-  active,glsl,uniform,list,eye:sight,FIXED,
+  active,glsl,uniform,plans,list,eye:sight,FIXED,
   // Where the visitor's eye is drawn (world), and the flat it is inside or -1.
   look(x,y,z,inside){eye.x=x;eye.y=y;eye.z=z;eye.w=inside+1},
   flat:i=>list.find(f=>f.i===i),
@@ -333,6 +359,7 @@ if ( trueScale != vec2( 1.0 ) ) {
    const w=landing?-1:hidden+1
    if(gate.x===mask&&gate.y===level&&gate.z===block&&gate.w===w)return false
    gate.x=mask;gate.y=level;gate.z=block;gate.w=w
+   packPlans()
    return true
   },
   // Ceilings of the flats now drawn at true size, as slot-space boxes

@@ -79,7 +79,7 @@ export async function residence({renderer,assets,mats,canvas,markEmitter,lamps,c
   // The constant term represents its diffuse contribution in linear light.
   const blend={sage:'.868+.285*sampledDiffuseColor.rgb',
     enamel:'.852+.444*sampledDiffuseColor.rgb',
-    brushed:'.415+.72*sampledDiffuseColor.rgb',weave:'.60+.42*sampledDiffuseColor.rgb'}[kind]
+    brushed:'.415+.72*sampledDiffuseColor.rgb',weave:'.34+.72*sampledDiffuseColor.rgb'}[kind]
   m.onBeforeCompile=shader=>{
    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
     T.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;','diffuseColor.rgb*='+blend+';'))
@@ -126,7 +126,7 @@ export async function residence({renderer,assets,mats,canvas,markEmitter,lamps,c
     m.sheenRoughness=item.sheenRoughness??.68
     m.vertexColors=!!geometry.attributes.color
     m.roughness=1
-    m.normalScale.setScalar(kind==='cloth'?1.32:.77)
+    m.normalScale.setScalar(kind==='cloth'?1.48:.96)
     if(kind==='cloth'){
      // Baked folds stay on the seam islands. Woven albedo and roughness
      // use the same orientation at a metric repeat independent of the atlas.
@@ -135,12 +135,12 @@ export async function residence({renderer,assets,mats,canvas,markEmitter,lamps,c
      for(let i=0;i<uv.count;i++)v.setXY(i,uv.getX(i)*item.uvScale[0],uv.getY(i)*item.uvScale[1])
      geometry.setAttribute('uv2',v)
      channel(m,'map','linen',2)
-     orm(m,'linen-r',.49,2)
+     orm(m,'linen-r',.59,2)
      m.normalMap=fabricMaps.get(key)
     }else{
      channel(m,'map','linen')
      channel(m,'normalMap','linen-n')
-     orm(m,'linen-r',.49)
+     orm(m,'linen-r',.59)
     }
     m.metalness=0
     coat(m,'weave')

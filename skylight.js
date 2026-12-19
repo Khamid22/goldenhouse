@@ -132,7 +132,7 @@ export function daylight(scene,camera,renderer,mobile,clock,weather,dome,directi
   if(mode!==key){
    mode=key
    const params={gammaCorrection:false,resolutionScale:mobile?.22:.31,
-    density:.00054+.00186*inside,maxDensity:.018+.006*inside,distanceAttenuation:0,
+    density:.00054+.0041*inside,maxDensity:.018+.038*inside,distanceAttenuation:0,
     raymarchSteps:mobile?18:28,blur:false,upsampleQuality:0,
     color:new T.Color(weather.value===1?0xffb969:0xffe1b5)}
    if(!pass){
@@ -184,5 +184,5 @@ export function daylight(scene,camera,renderer,mobile,clock,weather,dome,directi
   dust.visible=!!(enable&&near.shadow.map&&[0,1,4].includes(weather.value))
   if(dust.visible)dust.material.uniforms.shade.value=near.shadow.map.texture
  }
- return {sky,sun,csm,update,shafts,motes,syncFixtures,receiver}
+ return {sky,sun,near,csm,update,shafts,motes,syncFixtures,receiver}
 }

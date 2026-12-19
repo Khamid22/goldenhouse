@@ -77,8 +77,9 @@ export function rooms({renderer,scene,sky,camera,roots,mats,clip,restore,place=v
     s.fragmentShader=s.fragmentShader.replace('void main()',box+'\nuniform float sashEdge;\nvoid main()')
      .replace('#include <opaque_fragment>',`
       vec3 eye=normalize(roomPosition-cameraPosition);
-      vec3 n=normalize(cross(dFdx(roomPosition),dFdy(roomPosition)));
-      vec4 c=roomLight(reflect(eye,n),${tv?'.087':'.076'});
+      vec3 plane=cross(dFdx(roomPosition),dFdy(roomPosition));
+      vec3 n=plane*inversesqrt(max(1.e-20,dot(plane,plane)));
+      vec4 c=roomLight(reflect(eye,n),${tv?'.11':'.14'});
       ${fixed?'if(c.a==0.||roomPosition.x>sashEdge)discard;':''}
       if(c.a>0.){
        float f=pow(1.-min(1.,abs(dot(eye,n))),5.);
@@ -92,7 +93,7 @@ export function rooms({renderer,scene,sky,camera,roots,mats,clip,restore,place=v
        vec4 base=${fixed?'vec4(0.)':'vec4(outgoingLight*diffuseColor.a,diffuseColor.a)'};
        vec4 pane=mix(base,vec4(c.rgb*a+outgoingLight*tint*(1.-a),a+tint*(1.-a)),c.a);
        diffuseColor.a=pane.a;
-       outgoingLight=pane.rgb/pane.a;`}
+       outgoingLight=pane.rgb/max(.0001,pane.a);`}
       }
       #include <opaque_fragment>`)
    }else{

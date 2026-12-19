@@ -1,6 +1,6 @@
-import {collection} from './collection.js?v=trace23v'
+import {collection} from './collection.js?v=render1'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=7'
+import {trueSize,WALL} from './truesize.js?v=render1'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -244,12 +244,14 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  const lowMotion=matchMedia('(prefers-reduced-motion: reduce)').matches
  const cfg=globalThis.tourCamera?.state||{quality:'auto',lens:0,body:lowMotion?0:86,bob:lowMotion?0:87,inertia:lowMotion?0:78,blur:lowMotion?0:54,ev:0,sharp:48,fov:lowMotion?80:86,sensitivity:100}
  globalThis.tourCamera?.ready(!!renderer.isWebGLRenderer)
- // Auto honours the manual selection and uses the existing Eco path on
- // constrained touch devices. A missing hardware hint is not a low rating.
- const constrained=mobile&&typeof navigator!=='undefined'&&
+ // Start small on limited hardware, including laptops. A missing hint
+ // leaves the decision to the measured frame times.
+ const limited=typeof navigator!=='undefined'&&
   ((navigator.deviceMemory>0&&navigator.deviceMemory<=4)||(navigator.hardwareConcurrency>0&&navigator.hardwareConcurrency<=4))
+ const constrained=mobile&&limited
  const lowQuality=()=>cfg.quality==='eco'||(cfg.quality==='auto'&&constrained)
- let autoScale=1,slow=0,fastTime=0,cooldown=1.6,lastQuality,lastFov
+ const scales=[1,.85,.70,.57,.46]
+ let tier=0,autoScale=1,slow=0,fastTime=0,cooldown=0,lastQuality,lastFov
  const distortion=()=>renderer.isWebGLRenderer?cfg.lens*.00102:0
  function projection(){
   camera.aspect=innerWidth/innerHeight
@@ -261,27 +263,30 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  }
  function resize(){
   const q=cfg.quality
-  if(lastQuality!==q){autoScale=1;cooldown=1.8;slow=fastTime=0}
+  if(lastQuality!==q){
+   tier=q==='auto'&&limited?2:0
+   autoScale=scales[tier];cooldown=.45;slow=fastTime=0
+  }
   lastQuality=q
-  const level=lowQuality()?.72:q==='balanced'?.93:q==='ultra'?1.54:q==='high'?1.14:autoScale
-  const budget=mobile?1380000:2870000
+  const level=q==='eco'?.72:q==='balanced'?.93:q==='ultra'?1.54:q==='high'?1.14:autoScale
+  // Reserve space for the depth history and rays on high-DPI displays.
+  const budget=mobile?1380000:q==='auto'?2073600:2870000
   renderer.setPixelRatio(min(devicePixelRatio*level,mobile?1.7:2,Math.sqrt(budget/(innerWidth*innerHeight))*level))
   renderer.setSize(innerWidth,innerHeight);projection()
  }
  function monitor(dt){
   if(lastQuality!==cfg.quality)resize()
   if(lastFov!==cfg.fov)projection()
-  if(!renderer.isWebGLRenderer||cfg.quality!=='auto'||lowQuality()||dt<=0)return
+  if(!renderer.isWebGLRenderer||cfg.quality!=='auto'||dt<=0)return
   if((cooldown-=dt)>0)return
-  // A single compile or texture upload can block for several frames.
-  // Give every rendered frame at most one 23 ms slow-frame budget.
-  // Keep the wall clock, the thresholds and the full recovery signal.
-  const sample=min(dt,.023)
-  slow=max(0,slow+(dt>.023?sample:-dt*1.25))
-  fastTime=max(0,fastTime+(dt<.018?dt:-dt*3))
-  if(slow>1.2&&autoScale>.7||fastTime>6&&autoScale<1){
-   autoScale=clamp(autoScale+(slow>1.2?-.15:.15),.7,1)
-   slow=fastTime=0;cooldown=3;resize()
+  // Require a run of misses, never resize for a single upload. Above
+  // 40 ms respond within eight frames. Recover slowly to avoid pumping.
+  slow=max(0,slow+(dt>.04?2:dt>.024?1:-1.5))
+  fastTime=max(0,fastTime+(dt<.018?dt:-dt*4))
+  const down=slow>=16
+  if(down&&tier<scales.length-1||fastTime>6&&tier>(limited?2:0)){
+   tier+=down?1:-1;autoScale=scales[tier]
+   slow=fastTime=0;cooldown=down?1.2:3;resize()
   }
  }
  function lensPoint(e){
@@ -296,7 +301,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  const clock={value:0},gust={value:1}
  const coords=[[.508,.641,1],[-.246,.335,1],[.31,.88,1],[.31,.88,1],[.87,.48,-.38],[-.4,1,.31]]
  const sunDir=new T.Vector3(),weatherMode={value:0},dome=canvas(1024,1024,()=>{})
- const solarRig=store.gpu?await (await import('./skylight.js')).daylight(scene,camera,renderer,mobile,clock,weatherMode,dome,sunDir):null
+ const solarRig=store.gpu?await (await import('./skylight.js?v=render1')).daylight(scene,camera,renderer,mobile,clock,weatherMode,dome,sunDir):null
  const sky=solarRig?.sky||new T.Mesh(new T.SphereGeometry(240,42,26),new T.ShaderMaterial({
  side:T.BackSide,depthWrite:false,uniforms:{skyMap:{value:dome},clock},
  vertexShader:'varying vec3 v;void main(){v=position;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
@@ -443,7 +448,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  // The reflection probe sees the same court and sky as the visitor. Sample it
  // with box projection for the opposite block, leaving sky rays uncorrected.
  const reflection={value:null}
- const elevations=solarRig?(await import('./frontages.js?v=2')).frontages(reflection,weatherMode,real):null
+ const elevations=solarRig?(await import('./frontages.js?v=render1')).frontages(reflection,weatherMode,real):null
  function glazing(mat,id){
   // Real shop windows look through to the fitted interior.
   mat.map=null
@@ -4878,7 +4883,7 @@ let trueLid
     decor.children[0].add(m)
    }
    roomVersion++;doorRevision++;syncHome()
-   renderer.shadowMap.needsUpdate=true
+   shadowDue=performance.now()+180
   })
  }
  let shadowDue=0
@@ -5592,7 +5597,7 @@ const garage=new T.Group(),basement=[]
   return store.share('A-2-1',async()=>{
    const {bindLighting}=await import('./lighting.js?v=trace23w')
    pilot=await bindLighting({store,root:roots[0],base:fix.children[0],decor:decor.children[0],mats,settings:lighting,slots:lampSlots.length?lampSlots:null,
-    changed(){doorRevision++;roomVersion++;renderer.shadowMap.needsUpdate=true}})
+    changed(){doorRevision++;roomVersion++;shadowDue=performance.now()+180}})
    roots[0].traverse(o=>{if(o.isPointLight)real.follow(o)})
   })
  }
@@ -5619,11 +5624,15 @@ const garage=new T.Group(),basement=[]
   })
  }
  function ensureHome(){
-  if(!homeTask)homeTask=Promise.all([import('./residence.js?v=trace23w'),store.manifest('suite')]).then(([{residence},catalog])=>
+  if(!homeTask)homeTask=Promise.all([import('./residence.js?v=render1'),store.manifest('suite')]).then(([{residence},catalog])=>
    residence({renderer,assets,mats,canvas,markEmitter,lamps,coatRoom:roomProbes?.coat,root:roots[0],camera,say,action:act,store,catalog,
-    changed(load){if(!load)hinges++;doorRevision++;renderer.shadowMap.needsUpdate=true}})
+    changed(load){
+     doorRevision++
+     if(load)shadowDue=performance.now()+180
+     else{hinges++;renderer.shadowMap.needsUpdate=true}
+    }})
   ).then(room=>{
-   home=room;syncHome();doorRevision++;renderer.shadowMap.needsUpdate=true
+   home=room;syncHome();doorRevision++;shadowDue=performance.now()+180
    return room
   }).catch(error=>{homeTask=null;throw error})
   return homeTask
@@ -5740,11 +5749,12 @@ const garage=new T.Group(),basement=[]
    }else showFurniture(true)
   })
  }
- let destination
+ let destination,warmStart
  function prepare(target){
   if(store.headless)return
   if(destination&&destination.target===target)return destination.ready
-  const ready=approach(state(),true)
+  const load=approach(state(),true)
+  const ready=warmStart?Promise.all([load,warmStart()]):load
   destination={target,ready}
   ready?.catch(loadError)
   return ready
@@ -5858,7 +5868,7 @@ function walkingRig(){
  }
  const mass=spring(13),tilt=spring(14),side=spring(15),bounce=spring(31),weight=spring(20)
  const neck=spring(32),nod=spring(32),bank=spring(13),heel=spring(32),pitchKick=spring(16)
- const vertical=spring(26),lift=spring(12)
+ const vertical=spring(26),lift=spring(12),activity=spring(10)
  let beat=.55,count=0,elapsed=0,variant=1,previousSpeed=0,lastForward=0,lastSide=0
  let walk=0,tempo=0,firmness=1,lookTurn=0,yawSpeed=0,blurTime=0
  const ease=(a,b,k,dt)=>a+(b-a)*(-Math.expm1(-k*dt))
@@ -5905,7 +5915,10 @@ function walkingRig(){
   const breath=sin(elapsed*1.396+.136*sin(.74*elapsed))+.168*sin(2.14*elapsed+.7)
   const micro=sin(elapsed*2.21)+.43*sin(3.6*elapsed)
   const cabinetView=furnished&&diningRooms.has(activeRoom)
-  const resting=renderer.isWebGLRenderer&&!cabinetView?(1-walk)*body:0
+  // After a step or a turn let the view come to rest on one set of pixels.
+  const blend=activity.step(drive||abs(yawSpeed)>.02?1:0,dt)
+  const sway=renderer.isWebGLRenderer&&!cabinetView&&blend>.001?blend:0
+  const resting=(1-walk)*body*sway
 
   const transfer=weight.step(shift*scale,dt)
   const up=bounce.step(pulse*scale,dt)
@@ -5916,7 +5929,7 @@ function walkingRig(){
   out.z=-lateralHead*sin(yaw)-fore*cos(yaw)
   out.y=(up*.0136+heel.step(0,dt))*bob+resting*.0032*breath+lift.step(0,dt)*inertia
   out.roll=body*(.0066*transfer+bank.step(clamp(-lateral*.0041+yawSpeed*.00245,-.015,.015),dt))
-  out.yaw=neck.step(0,dt)+body*(.0037*scale*sign*cos(phase-.38)+.00041*micro*(renderer.isWebGLRenderer&&!cabinetView?1:walk))
+  out.yaw=neck.step(0,dt)+body*(.0037*scale*sign*cos(phase-.38)+.00041*micro*max(walk,sway))
   out.pitch=nod.step(0,dt)+resting*(.00088*breath+.00021*cos(elapsed*3.2))+
    inertia*tilt.step(acceleration*.00108,dt)+bob*(pitchKick.step(0,dt)-.0038*up)
   previousSpeed=speed
@@ -6321,7 +6334,7 @@ function cameraPose(dt,support){
    }
    // Reproject the cached floor image for small intermediate steps only.
    // Refresh immediately on a teleport, sharp turn, change of room or zoom.
-   if(plane===floorMirror&&floorIndex>0&&now-capturedAt<(fullQuality()?24:32)){
+   if(plane===floorMirror&&floorIndex>0&&now-capturedAt<(fullQuality()?24:autoScale<.85?65:32)){
     const a=previous.elements,b=camera.matrixWorld.elements
     if(abs(a[12]-b[12])+abs(a[13]-b[13])+abs(a[14]-b[14])<.095&&
        a[8]*b[8]+a[9]*b[9]+a[10]*b[10]>.998&&abs(projection.elements[5]-camera.projectionMatrix.elements[5])<.01)return
@@ -6363,6 +6376,20 @@ function cameraPose(dt,support){
  const floorMirror=floorView.plane
  // Prime the real material, vertex and light combination on the same
  // linear render target, before the mesh joins an interactive group.
+ const uploaded=new WeakMap()
+ async function uploadRoom(mats){
+  let start=performance.now(),batch=0
+  for(const m of mats)for(const name of ['map','normalMap','roughnessMap','aoMap','lightMap','metalnessMap','emissiveMap']){
+   const t=m[name]
+   if(!t?.isTexture||t.isRenderTargetTexture||!t.image||!t.version||uploaded.get(t)===t.version)continue
+   renderer.initTexture(t)
+   uploaded.set(t,t.version)
+   if(++batch>=3||performance.now()-start>2.5){
+    await new Promise(requestAnimationFrame)
+    start=performance.now();batch=0
+   }
+  }
+ }
  store.prime=meshes=>{
   if(!meshes.length)return
   const stage=new T.Group(),previous=renderer.getRenderTarget()
@@ -6371,8 +6398,13 @@ function cameraPose(dt,support){
    stage.children.push(obj)
   }
   renderer.setRenderTarget(rt)
-  try{return renderer.compileAsync(stage,camera,scene)}
+  let ready
+  try{ready=renderer.compileAsync(stage,camera,scene)}
   finally{renderer.setRenderTarget(previous)}
+  // Spread first-use texture uploads across frames while programs compile.
+  // Leave the initial loading screen and software path alone.
+  if(!playing||!store.gpu)return ready
+  return Promise.all([ready,uploadRoom(new Set(meshes.map(m=>m.material)))])
  }
  // The same for a streamed room, but never let a slow or lost compile hold
  // the furniture back for long.
@@ -6397,7 +6429,9 @@ function cameraPose(dt,support){
  scene.matrixWorldAutoUpdate=false
  let transformRevision=-1,garageActive=false
  function updateWorld(){
-  if(shadowDue&&performance.now()>=shadowDue){shadowDue=0;renderer.shadowMap.needsUpdate=true}
+  if(shadowDue&&(renderer.shadowMap.needsUpdate||performance.now()>=shadowDue)){
+   shadowDue=0;renderer.shadowMap.needsUpdate=true
+  }
   if(renderer.shadowMap.needsUpdate||transformRevision!==doorRevision||garageActive!==parked){
    scene.updateMatrixWorld(true)
    transformRevision=doorRevision;garageActive=parked
@@ -6508,8 +6542,43 @@ function cameraPose(dt,support){
    new T.Vector3(hung.side?.6:1.6,2.59,hung.side?1.6:.6)):new T.Box3(new T.Vector3(center-.72,height-.08,1.16),new T.Vector3(center+.72,height+2.51,1.57))).applyMatrix4(toWorld)
   return roomCache={streetActive,version:roomVersion,p,height,focus,furnished,home,away,interior,outside,windows,basin,door,walls,crowns,tx,tz}
  }
+ // The lift lounge, stairs and corridor on a residential floor are enclosed.
+ // Only a visible open apartment can give this eye a view of the courtyard.
+ // Evaluate the mirror separately and leave both shadow cascades untouched.
+ let landingCache
+ const hallBox=new T.Box3()
+ function clipLanding(eye){
+  if(focus<0||!floorIndex||parked||streetActive||passages)return
+  const [x,z]=local(camera.position.x,camera.position.z,focus)
+  if(abs(z)>1.24||abs(x)>18.25)return
+  const y=floorIndex*H,root=roots[focus]
+  clipFrustum.setFromProjectionMatrix(clipMatrix.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse))
+  for(const d of doorList){
+   if(d.door.userData.open<=.001)continue
+   hallBox.min.set(d.x-.6,y,d.z-.1);hallBox.max.set(d.x+.6,y+2.34,d.z+.1)
+   if(clipFrustum.intersectsBox(hallBox.applyMatrix4(root.matrixWorld)))return
+  }
+  if(landingCache?.root!==root||landingCache.floor!==floorIndex||landingCache.version!==roomVersion){
+   const away=[]
+   // Keep lights in the render list so programs and exposure do not change.
+   scene.traverseVisible(m=>{
+    if(!m.isMesh||m===sky||m===trueLid)return
+    let parent=m
+    while(parent.parent!==scene&&parent.parent!==root&&parent.parent)parent=parent.parent
+    if(parent.parent===root){
+     if(parent===fix||parent===stairs||parent===levelSigns)return
+     if(fixedWings.includes(parent)&&(floorIndex===1||parent.name.startsWith('entry-flight')))return
+    }
+    away.push(m)
+   })
+   landingCache={root,floor:floorIndex,version:roomVersion,away}
+  }
+  for(const mesh of landingCache.away)if(mesh.visible){hiddenDraws.push(mesh);mesh.visible=false}
+  return true
+ }
  function clipRoom(eye,origin=eye.position){
-  if(!roomView||renderer.shadowMap.needsUpdate)return
+  if(renderer.shadowMap.needsUpdate)return
+  if(!roomView)return clipLanding(eye)
   const {p,away,interior,outside,windows}=roomView
   // An opening entrance requires the hall only inside the door's sight cone.
   // Expand the portal on all sides to keep trim and oblique views intact.
@@ -6645,7 +6714,7 @@ function cameraPose(dt,support){
   const fetchCell=(await import('./lighting-cells.js')).lightingCells(store,effects)
   cells=typeof DecompressionStream==='function'&&renderer.capabilities.maxTextureSize>=2496&&renderer.capabilities.maxTextures>=14?(i,pilot)=>fetchCell(i,pilot).catch(err=>{console.warn(err);return legacyField()}):legacyField
  }
- const uniforms={...effects,lampsOn,trueGate:real.uniform,trueEye:real.eye,traceMap:{value:null},traceMatrix:{value:new T.Matrix4()},traceOn:{value:0},lacquer:{value:0},lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
+ const uniforms={...effects,lampsOn,trueGate:real.uniform,trueEye:real.eye,truePlans:real.plans,traceMap:{value:null},traceMatrix:{value:new T.Matrix4()},traceOn:{value:0},lacquer:{value:0},lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
  const shader=new T.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,
  vertexShader:'varying vec2 coord;void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}',
  fragmentShader:`uniform sampler2D pic,depthImg;
@@ -6984,8 +7053,9 @@ function cameraPose(dt,support){
   float adaptation=entry*smoothstep(2.,9.,z)*(1.-.62*nearWindow);
   // Eyes adapted to the room see brighter daylight through its windows.
   // Ease towards exterior metering as the eye reaches a loggia.
-  vec3 daylight=.59*color+vec3(.071,.079,.086);
-  color+=adaptation*mix(daylight,.12*color+vec3(.008,.009,.012),nearWindow);
+  // Retain the contrast of frames against the sky. Raising the black
+  // point as the observer entered a room made the glazing look milky.
+  color*=1.+adaptation*mix(.19,.04,nearWindow);
  }
  }
 
@@ -7148,6 +7218,17 @@ function cameraPose(dt,support){
   }
   color*=1.-occlusion;
  }
+ // Use the sun's shadow map for the direct component. Curtains, furniture
+ // and the building opposite can interrupt the beam. Keep the shaded side
+ // cooler and leave the baked indirect light and evening lamps in place.
+ if(entry>.01&&floorLevel>2.&&abs(localPos.x)>3.04&&abs(localPos.x)<18.5&&
+    abs(localPos.y)>1.4&&abs(localPos.y)<9.35&&world.y>=floorLevel&&world.y<floorLevel+3.05&&
+    (weatherMode<1.5||abs(weatherMode-4.)<.4)&&visible.a<=1.){
+  float facing=clamp(dot(surf,sunVec),0.,1.);
+  float direct=facing>0.?beam(world+.026*surf)*facing:0.;
+  vec3 sunny=weatherMode<.5?vec3(.74,.56,.33):vec3(.61,.36,.16);
+  color*=mix(vec3(1.),vec3(.95,.967,.99)+sunny*direct,entry);
+ }
  // Work in linear light until the film pass. Match the outside illuminant
  // continuously over the existing entrance transition. The warm fixtures
  // share one response across weather, with their own highlight headroom.
@@ -7178,7 +7259,7 @@ function cameraPose(dt,support){
  const capture=new T.WebGLCubeRenderTarget(mobile?128:256,{generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter})
  const courtCamera=new T.CubeCamera(.16,340,capture)
  courtCamera.position.set(0,5,4)
- if(store.gpu&&hdr)roomProbes=(await import('./reflections.js?v=2')).rooms({
+ if(store.gpu&&hdr)roomProbes=(await import('./reflections.js?v=render1')).rooms({
   renderer,scene,sky,camera,roots,mats,clip:clipRoom,restore:restoreRoom,
   // Probe boxes and eyes follow the rooms to where they are drawn.
   place:v=>{const [x,z]=real.toTrue(v.x,v.y,v.z);v.x=x;v.z=z;return v}})
@@ -7311,11 +7392,14 @@ function prepareImage(w,h){
    for(let t of [currentRT,previousRT])t.setSize(w,h)
    continuous=traceValid=false
   }
-  const n=sequence++%4
-  subpixel.set([-.125,.375,-.375,.125][n],[.375,.125,-.125,-.375][n])
-  if(adaptive)subpixel.multiplyScalar(.73)
-  // Keep multisampling and history, but anchor thin shelves and glass rims to the pixel grid.
-  if(furnished&&diningRooms.has(activeRoom))subpixel.set(.235,.235)
+  // Keep the depth, reflection cameras and colour samples on one grid.
+  // Alternating the projection exposed opposing sides of thin frames.
+  if(steadyResolve)subpixel.set(0,0)
+  else{
+   const n=sequence++%4
+   subpixel.set([-.125,.375,-.375,.125][n],[.375,.125,-.125,-.375][n])
+   if(adaptive)subpixel.multiplyScalar(.73)
+  }
  }else{
   if(previousRT){previousRT.dispose();currentRT.dispose();previousRT=currentRT=null}
   subpixel.set(0,0);continuous=traceValid=false
@@ -7357,6 +7441,18 @@ function finishFrame(dt){
  finish?.display(composed,dt)
 }
 
+ // Queue material programs in parallel while the loading view is still
+ // interactive. The receiver hooks and light count must match the first draw.
+ if(ctx&&renderer.extensions.has('KHR_parallel_shader_compile'))warmStart=async()=>{
+  warmStart=null
+  solarRig?.update()
+  const list=[],seen=new Set()
+  scene.traverseVisible(m=>{
+   if(!m.isMesh||!m.material||seen.has(m.material)||Array.isArray(m.material))return
+   seen.add(m.material);list.push(m)
+  })
+  await store.prime(list)
+ }
  let probeWeather=-1,previousMode
  // ?perf=msaa2,mirror2,... switches single costs off, to measure them.
  const perf=new Set((new URLSearchParams(globalThis.location?.search||'').get('perf')||'').split(','))
@@ -7400,19 +7496,26 @@ function finishFrame(dt){
  if(roomView||elevations)camera.updateMatrixWorld()
  if(roomProbes&&renderer.shadowMap.needsUpdate===false)refreshRooms()
  renderer.setRenderTarget(rt)
+ let enclosed=false
  try{
-  clipRoom(camera)
+  enclosed=clipRoom(camera)
   if(!renderer.shadowMap.needsUpdate){
    clipBeds(camera)
    elevations?.select(camera)
   }
   renderer.render(scene,camera)
  }finally{elevations?.restore();restoreRoom()}
- uniforms.shadeTex.value=sun.shadow.map.texture
+ // Use the fine shadow texels for mullions and sills, the district map
+ // for wet streets. Match the transform and tap spacing to the same map.
+ const shadow=solarRig&&floorIndex>0&&!parked?solarRig.near.shadow:sun.shadow
+ uniforms.shadeTex.value=shadow.map.texture
+ uniforms.shadeMatrix.value=shadow.matrix
+ uniforms.shadeStep.value=1/shadow.mapSize.x
  frustum.setFromProjectionMatrix(vp.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
  const floor=uniforms.floorLevel.value=parked?-4.1:floorIndex*H
- const seesPool=(!roomView||roomView.seesBasin)&&frustum.intersectsSphere(pool)&&camera.position.distanceToSquared(pool.center)<55*55
- const seesSpray=(!roomView||roomView.seesBasin)&&frustum.intersectsSphere(jetBounds)&&camera.position.distanceToSquared(pool.center)<55*55
+ const courtVisible=!enclosed&&(!roomView||roomView.seesBasin)
+ const seesPool=courtVisible&&frustum.intersectsSphere(pool)&&camera.position.distanceToSquared(pool.center)<55*55
+ const seesSpray=courtVisible&&frustum.intersectsSphere(jetBounds)&&camera.position.distanceToSquared(pool.center)<55*55
  const particleCount=fountain?.update(dt,eco,seesSpray)||0
  if(eco){disk.w=0;uniforms.wetVisible.value=0}else{
  mirrorInView(floor)
@@ -7554,7 +7657,7 @@ function finishFrame(dt){
  flatLamps(loc,dt)
  lamps.visible=lighting.active
  airInfo.furnished=furnished;airInfo.floor=floorIndex;airInfo.doorRevision=doorRevision;water(time);entryLighting(dt)
- const targetEV=airInfo.entry*.203+[.0,.04,.014,.01,.04,.19][climate]
+ const targetEV=airInfo.entry*(climate===0?.075:.203)+[.0,.04,.014,.01,.04,.19][climate]
  exposureBias+=(targetEV-exposureBias)*(1-Math.exp(-dt*(targetEV>exposureBias?1.86:3.8)))
  airInfo.quality=cfg.quality
  if(!renderer.isWebGLRenderer&&view.style)view.style.filter='brightness('+Math.pow(2,(cfg.ev/10+exposureBias)*.5).toFixed(3)+')'

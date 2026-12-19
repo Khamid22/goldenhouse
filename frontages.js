@@ -132,11 +132,13 @@ export function frontages(reflection,weather,real){
   shader.fragmentShader='varying float rearDoor;\n'+shader.fragmentShader.replace('gl_FragColor.rgb += _imInteriorEmissive;',
    `gl_FragColor.rgb = gl_FragColor.rgb * .45 + _imInteriorEmissive;
     vec2 d=abs(vInteriorLocalXY);
+    // Integrate thin framing across a screen pixel at grazing angles.
+    vec2 aa=clamp(.5*fwidth(vInteriorLocalXY),vec2(.0001),vec2(.075));
     if(rearDoor>1.5){
-     float frame=max(1.-step(.018,d.x),step(.464,d.y));
+     float frame=max(1.-smoothstep(.018-aa.x,.018+aa.x,d.x),smoothstep(.464-aa.y,.464+aa.y,d.y));
      gl_FragColor.rgb=mix(gl_FragColor.rgb*.82,vec3(.044,.047,.051),frame);
     }else if(rearDoor>.5){
-     float trim=max(step(.47,d.x),max(step(.44,d.y),1.-step(.012,d.x)));
+     float trim=max(smoothstep(.47-aa.x,.47+aa.x,d.x),max(smoothstep(.44-aa.y,.44+aa.y,d.y),1.-smoothstep(.012-aa.x,.012+aa.x,d.x)));
      // A deeper band of shade under the slab and light bounced off the
      // floor. Screen positions vary per home, and stay fixed in motion.
      float sky=smoothstep(.02,.41,.50-vInteriorLocalXY.y)*smoothstep(.004,.21,.5-d.x);
@@ -148,7 +150,7 @@ export function frontages(reflection,weather,real){
  // Independent thin-film reflection above the recessed window image. Both
  // layers are front-facing only, so real rooms see straight out to the court.
  const glass=new T.ShaderMaterial({transparent:true,depthWrite:false,
-  uniforms:{courtMap:reflection,weather,trueGate:real.uniform},
+  uniforms:{courtMap:reflection,weather,trueGate:real.uniform,truePlans:real.plans},
   vertexShader:`
    attribute float loggia;
    varying vec3 world,n;varying float shade;varying vec2 edge;
@@ -184,7 +186,7 @@ export function frontages(reflection,weather,real){
  // courtyard and sky rather than a diagonal stroke baked on every pane.
  const rail=glass.clone()
  rail.name='Loggia · laminated guard'
- rail.uniforms={courtMap:reflection,weather}
+ rail.uniforms=glass.uniforms
  rail.vertexShader=glass.vertexShader.replace('attribute float loggia;','')
   .replace('position.xy,loggia>1.5?.047:.008,1.', 'position,1.')
  rail.fragmentShader=glass.fragmentShader.replace('(.041+shade*.083+.41*pow(k,4.))*(.42+.58*skyView)','.073+shade*.042+.36*pow(k,4.)')

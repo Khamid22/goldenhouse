@@ -268,12 +268,12 @@ function bedding(store){
     m.sheen=item.sheen??.64;m.sheenRoughness=item.sheenRoughness??.68
     m.vertexColors=!!geometry.attributes.color
     m.roughness=1;m.metalness=0
-    m.normalMap=folds;m.normalScale.setScalar(1.32)
-    m.map=weave;m.aoMap=m.roughnessMap=m.metalnessMap=orm;m.aoMapIntensity=.49
+    m.normalMap=folds;m.normalScale.setScalar(1.48)
+    m.map=weave;m.aoMap=m.roughnessMap=m.metalnessMap=orm;m.aoMapIntensity=.59
     // A pigment coat attenuates the weave's reflectance variation, as in flat 1.
     m.onBeforeCompile=shader=>{
      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
-      T.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;','diffuseColor.rgb*=.60+.42*sampledDiffuseColor.rgb;'))
+      T.ShaderChunk.map_fragment.replace('diffuseColor *= sampledDiffuseColor;','diffuseColor.rgb*=.34+.72*sampledDiffuseColor.rgb;'))
     }
     m.customProgramCacheKey=()=>'weave'
     return m
@@ -314,11 +314,11 @@ export async function collection(store,key,pivot=null,hinges=null){
    const [diffuse,normal,roughnessMap]=await Promise.all(wool?
     [map('boucle-Diffuse'),map('boucle-nor_gl'),map('boucle-Rough')]:
     [tex?map(tex):null,cloth&&store.gpu?map('weave'):null,null])
-   const gain=wool?.45:id==='percale'?.165:.275
+   const gain=wool?.64:id==='percale'?.235:.375
    const fabric=cloth&&store.gpu
    const Material=fabric?T.MeshPhysicalMaterial:T.MeshStandardMaterial
    const mat=new Material({color,map:diffuse,normalMap:normal,roughnessMap,normalScale:new T.Vector2(gain,gain),
-    ...(fabric?{sheen:wool?.25:.14,sheenColor:color,sheenRoughness:.82}:{}),
+    ...(fabric?{sheen:wool?.29:.19,sheenColor:color,sheenRoughness:.82}:{}),
     vertexColors:!!store.gpu,emissive:id==="lightstrip"?0xffd697:0,roughness:metal?.33:wool?1:cloth?.86:["glass","hob","miele","oven","thorHob"].includes(id)?.2:.47,metalness:metal?.65:0,side:T.DoubleSide})
    const glass=['glass','oven','hob','miele','thorHob','smoke'].includes(id)
    if(glass)mat.roughness=id==='smoke'?.24:.17
