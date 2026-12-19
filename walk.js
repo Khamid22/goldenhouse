@@ -178,14 +178,14 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(65,1,.078,340),canvas3=document.createElement('canvas'),gl=canvas3.getContext('webgl2',{powerPreference:'high-performance'}),renderer=gl?new T.WebGLRenderer({canvas:canvas3,context:gl}):await (await import('./soft.js?v=13')).software()
  // Flats are drawn at their real plan size while you are in them (see
  // truesize.js). ?true=off restores the squeezed rooms, ?true=2,6 limits it.
- // ?doors=hall hangs the entrance door of flats 2, 3, 4, 6 and 8 at the
- // hall end of their passage, as on the selling plans; ?doors=landing keeps
- // every door on the landing.
- const hallDoors=typeof location!=='undefined'&&new URLSearchParams(location.search).get('doors')==='hall'
+ // The entrance door of flats 2, 3, 4, 6 and 8 hangs at the hall end of
+ // their passage, as on the selling plans. ?doors=landing puts every door
+ // back on the landing.
+ const hallDoors=typeof location!=='undefined'&&new URLSearchParams(location.search).get('doors')!=='landing'
  const real=(()=>{
   const pick=typeof location==='undefined'?null:new URLSearchParams(location.search).get('true')
   const all=layouts.map((q,i)=>i),chosen=!pick||pick==='all'?all:pick.split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1)
-  return trueSize(T,{blocks,layouts,trees:hallDoors,flats:new Set(renderer.isWebGLRenderer&&typeof location!=='undefined'?chosen:[])})
+  return trueSize(T,{blocks,layouts,flats:new Set(renderer.isWebGLRenderer&&typeof location!=='undefined'?chosen:[])})
  })()
  // Browser and offline builds share a single module graph. A headless
  // reader may also open a local dist/ build with an in-memory entry module.
@@ -5888,12 +5888,13 @@ function trueFlats(){
  let mask=0,inside=-1
  if(focus>=0&&floorIndex>=1&&!parked){
   const [u,w]=local(pos.x,pos.z,focus)
-  // Every passage that opens onto the landing is drawn at its real length
-  // from wherever it can be seen, so nothing changes size in view. Flats
-  // whose door is on the landing join within a few steps of that door.
-  // True-size neighbours 3 and 4 are wider than their slots and would
-  // stand in each other's rooms: only the nearer of the two is drawn so.
-  const near=[-1,-1],reach=[3.3,3.3]
+  // From the landing, every passage that opens onto it is drawn at its real
+  // length, so nothing changes size in view. Within a few steps of a door
+  // that is on the landing itself, only that flat is at true size on its
+  // side, and inside a flat only that flat: a true-size flat is wider and
+  // deeper than its slot and would stand in its neighbour's rooms, or cut
+  // into what the neighbour's windows look out on.
+  const sides=[[],[]],near=[-1,-1],reach=[3.3,3.3]
   let pair=-1,gap=1e9
   for(const [i,q] of layouts.entries()){
    if(!real.flat(i))continue
@@ -5901,16 +5902,16 @@ function trueFlats(){
    const d=hypot(u-q.x-q.entry,w-q.s*1.34),side=q.s>0?0:1
    if(!doorList[i].deep){if(d<reach[side]){reach[side]=d;near[side]=i}}
    else if(i===2||i===3){if(d<gap){gap=d;pair=i}}
-   else mask|=1<<i
+   else sides[side].push(i)
   }
-  if(pair>=0)mask|=1<<pair
-  for(const i of near)if(i>=0)mask|=1<<i
-  if(inside>=0){
-   // The flat you are in comes first: its neighbour shares a wall with it.
-   mask&=~(1<<(inside^1))
-   if(inside===2||inside===3)mask&=~12
-   mask|=1<<inside
-   if(!doorList[inside].inPassage(u,w))for(const i of near)if(i>=0&&i!==inside)mask&=~(1<<i)
+  if(pair>=0)sides[layouts[pair].s>0?0:1].push(pair)
+  if(inside>=0&&!doorList[inside].inPassage(u,w))mask=1<<inside
+  else for(const side of [0,1]){
+   if(inside>=0&&(layouts[inside].s>0?0:1)===side){
+    mask|=1<<inside
+    for(const i of sides[side])if((i^1)!==inside)mask|=1<<i
+   }else if(near[side]>=0)mask|=1<<near[side]
+   else for(const i of sides[side])mask|=1<<i
   }
  }
  // A deep flat can reach past a neighbouring building. Leave that building
