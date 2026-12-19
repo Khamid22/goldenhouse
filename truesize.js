@@ -46,17 +46,25 @@ export function trueSize(T,{blocks,layouts,flats,trees=true,collapse=true}){
  // A group that is never part of a flat (the entrance doors on the landing)
  // carries this height scale as its mark.
  const FIXED=1.000001
+ // The landing's lounge lies between the flats on the +z side, and a flat that
+ // is wider than its slot would stand in it. While the visitor is on the
+ // landing (gate w = -1) the lounge keeps its own walls, lamps and mouldings:
+ // nothing whose origin is there moves or is cut away, and the part of a
+ // flat that would be drawn inside it is left out. From the landing those
+ // rooms are behind closed doors anyway.
+ const LOUNGE=3.08
  // How far a flat is drawn towards the landing.
  const span=f=>(f.t-WALL)*f.kz
  const reach=Math.max(0,...list.map(f=>Math.max(span(f),Math.abs((DEPTH-f.t)*f.kz+WALL-DEPTH))),...list.map(f=>(f.x1-f.x0)*Math.abs(f.kx-1)))
  const frames=blocks.map(([a,b,r])=>({a,b,c:Math.cos(r),s:Math.sin(r)}))
  // x: bit mask of the flats drawn at true size, y: their floor level,
- // z: their building. A plain object, because three.js keeps those by
+ // z: their building, w: a hidden building + 1, or -1 on the landing. A plain object, because three.js keeps those by
  // reference when it clones a material's uniforms, so every program sees it.
  const gate={x:0,y:0,z:0,w:0},uniform={value:gate}
  // xyz: where the visitor's eye is drawn, w: the flat it is inside + 1.
  const eye={x:0,y:0,z:0,w:0},sight={value:eye}
  const on=f=>(gate.x>>f.i&1)===1
+ const lounge=(u,w)=>gate.w<0&&w>0&&Math.abs(u)<LOUNGE
  const left=f=>f.e+(f.x0-f.e)*f.kx,right=f=>f.e+(f.x1-f.e)*f.kx
  const forward=(f,x,z)=>[f.e+(x-f.e)*f.kx,f.s*(WALL+(Math.abs(z)-f.t)*f.kz)]
  const back=(f,x,z)=>[f.e+(x-f.e)/f.kx,f.s*(f.t+(z*f.s-WALL)/f.kz)]
@@ -65,6 +73,7 @@ export function trueSize(T,{blocks,layouts,flats,trees=true,collapse=true}){
   const {a,b,c,s}=frames[gate.z]
   const dx=x-a,dz=z-b,u=dx*c-dz*s,w=dx*s+dz*c
   if(Math.abs(u)>(inverse?HALF+reach:HALF)||Math.abs(w)>(inverse?DEPTH+reach:DEPTH))return [x,z,null]
+  if(lounge(u,w))return [x,z,null]
   for(const f of list){
    if(!on(f)||(inverse?u<=left(f)-SLACK||u>=right(f)+SLACK:u<=f.x0-MARGIN||u>=f.x1+MARGIN))continue
    // Back from the picture, a spot on the landing side is in the flat only
@@ -79,6 +88,11 @@ export function trueSize(T,{blocks,layouts,flats,trees=true,collapse=true}){
   return [x,z,null]
  }
  const n=v=>{const t=Number(v).toFixed(5);return v<0?'('+t+')':t}
+ // Slot-space strips [flat,from,to] of the flats beside the lounge that the
+ // map would draw inside it.
+ const covered=list.filter(f=>f.s>0&&f.kx>1).flatMap(f=>
+  f.x0>=0&&left(f)<LOUNGE?[[f,f.x0-1,f.e+(LOUNGE-f.e)/f.kx]]:
+  f.x1<=0&&right(f)>-LOUNGE?[[f,f.e-(LOUNGE+f.e)/f.kx,f.x1+1]]:[])
  const local='vec2(d.x*f.z-d.y*f.w,d.x*f.w+d.y*f.z)'
  // GLSL for every built-in material (through the common chunk), the facade
  // glass and the lighting pass. Positions are in world space unless local.
@@ -87,8 +101,11 @@ export function trueSize(T,{blocks,layouts,flats,trees=true,collapse=true}){
 #define TRUE_SIZE_MAP
 uniform vec4 trueGate;
 uniform vec4 trueEye;
+// On the landing: a position in its lounge, which stays as built.
+bool trueLounge(vec2 l){return trueGate.w<-.5&&l.y>0.&&abs(l.x)<${n(LOUNGE)};}
 // The gated flat that owns a slot position in building coordinates, or -1.
 int trueOwner(vec2 l,int mask){
+ if(trueLounge(l))return -1;
  ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(f.x0-MARGIN)}&&l.x<${n(f.x1+MARGIN)}&&l.y*${n(f.s)}>${f.t>WALL?`(l.x>${n(f.sx0)}&&l.x<${n(f.sx1)}?${n(WALL)}:${n(BACK)})`:n(WALL)})return ${f.i};`).join('\n ')}
  return -1;
 }
@@ -125,7 +142,7 @@ bool trueDoor(float e,float s,vec2 p,float y){
 }
 // Lighting pass: a drawn position in building coordinates, back to slot space.
 vec2 slotAt(vec2 l,float y){
- if(!trueLevel(y))return l;
+ if(!trueLevel(y)||trueLounge(l))return l;
  int mask=int(trueGate.x+.5),home=int(trueEye.w+.5)-1;
  float zr;
  ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(left(f)-SLACK)}&&l.x<${n(right(f)+SLACK)}){zr=l.y*${n(f.s)};if(zr>${n(WALL)}${f.t>WALL?`||(home==${f.i}&&zr>${n(WALL-span(f)-.3)}&&!trueDoor(${n(f.e)},${n(f.s)},l,y))`:''})return vec2(${n(f.e)}+(l.x-${n(f.e)})*${n(1/f.kx)},${n(f.s)}*(${n(f.t)}+(zr-${n(WALL)})*${n(1/f.kz)}));}`).join('\n ')}
@@ -141,12 +158,15 @@ vec3 toTrue(vec3 origin,vec3 p,out vec2 scale,out float zone){
  vec4 f=trueFrame();
  int mask=int(trueGate.x+.5),i=-1;
  vec2 d=origin.xz-f.xy,l=${local},k;
+ // A piece that stands in the landing's lounge stays whole, also where it
+ // reaches into a flat.
+ bool held=trueLounge(l);
  if(trueLevel(origin.y)&&abs(l.x)<=${n(HALF)}&&abs(l.y)<=${n(DEPTH)}){
   i=trueOwner(l,mask);
   if(i<0&&origin!=p&&trueHug(l,mask))return p;
  }
  d=p.xz-f.xy;l=${local};
- if(i<0&&trueLevel(p.y)&&abs(l.x)<=${n(HALF)}&&abs(l.y)<=${n(DEPTH)})i=trueOwner(l,mask);
+ if(i<0&&!held&&trueLevel(p.y)&&abs(l.x)<=${n(HALF)}&&abs(l.y)<=${n(DEPTH)})i=trueOwner(l,mask);
  if(i<0)return p;
  vec2 m=trueApply(i,l,k);
  scale=abs(f.w)>.5?k.yx:k;zone=1.;
@@ -163,6 +183,7 @@ bool trueInside(vec3 p){
  vec2 d=p.xz-f.xy,l=${local};
  int mask=int(trueGate.x+.5),home=int(trueEye.w+.5)-1;
  float zr;
+ if(trueLounge(l))return false;
  ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(left(f)+EDGE)}&&l.x<${n(right(f)-EDGE)}){zr=l.y*${n(f.s)};if(zr>${n(WALL+NEAR)}&&zr<${n(WALL+(REACH-f.t)*f.kz)})return true;${f.t>WALL?`if(home==${f.i}&&zr<=${n(WALL+NEAR)}&&zr>${n(WALL-span(f)-.3)})return !trueDoor(${n(f.e)},${n(f.s)},l,p.y);`:''}}`).join('\n ')}
  return false;
 }
@@ -176,6 +197,16 @@ bool trueShed(vec3 p){
  int mask=int(trueGate.x+.5),home=int(trueEye.w+.5)-1;
  float zr;
  ${list.filter(f=>f.t>WALL).map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(f.x0-MARGIN)}&&l.x<${n(f.x1+MARGIN)}){zr=l.y*${n(f.s)};if(zr<${n(f.cut)}){if(l.x>${n(f.sx0)}&&l.x<${n(f.sx1)})return true;if(home!=${f.i})return true;return trueDoor(${n(f.e)},${n(f.s)},trueApply(${f.i},l,k),p.y);}return false;}`).join('\n ')}
+ return false;
+}
+// On the landing: true for the part of a true-size flat, given in slot
+// space, that would be drawn inside the lounge.
+bool trueCovered(vec3 p){
+ if(trueGate.w>-.5||!trueLevel(p.y))return false;
+ vec4 f=trueFrame();
+ vec2 d=p.xz-f.xy,l=${local};
+ int mask=int(trueGate.x+.5);
+ ${covered.map(([f,a,b])=>`if((mask>>${f.i}&1)==1&&l.y>${n(WALL)}&&l.x>${n(a)}&&l.x<${n(b)})return true;`).join('\n ')}
  return false;
 }
 // True inside the building (w of the gate, from 1) that a deep flat runs into.
@@ -205,8 +236,9 @@ bool trueHidden(vec3 p){
 		#ifndef DEPTH_PACKING
 		if ( trueHidden( vTrue.xyz ) ) discard;
 		#endif
-	} else if ( vTrue.w > 0.999 ) {
-		if ( trueShed( vTrue.xyz ) ) discard;
+	} else {
+		if ( vTrue.w > 0.999 && trueShed( vTrue.xyz ) ) discard;
+		if ( trueGate.w < -0.5 && trueCovered( vTrue.xyz ) ) discard;
 	}
 }
 `+C.clipping_planes_fragment
@@ -307,11 +339,13 @@ if ( trueScale != vec2( 1.0 ) ) {
   drawn:i=>(gate.x>>i&1)===1,
   // Select the flats to draw at true size. True when the selection changed.
   // hidden: a building left out of the picture, or -1.
-  update(block,level,mask,hidden=-1){
+  // landing: the visitor is on the landing, so its lounge stays as built.
+  update(block,level,mask,hidden=-1,landing=false){
    if(!active)return false
-   if(!mask){block=gate.z;level=gate.y;hidden=-1}
-   if(gate.x===mask&&gate.y===level&&gate.z===block&&gate.w===hidden+1)return false
-   gate.x=mask;gate.y=level;gate.z=block;gate.w=hidden+1
+   if(!mask){block=gate.z;level=gate.y;hidden=-1;landing=false}
+   const w=landing?-1:hidden+1
+   if(gate.x===mask&&gate.y===level&&gate.z===block&&gate.w===w)return false
+   gate.x=mask;gate.y=level;gate.z=block;gate.w=w
    return true
   },
   // Ceilings of the flats now drawn at true size, as slot-space boxes
