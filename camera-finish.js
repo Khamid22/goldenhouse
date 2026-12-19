@@ -9,12 +9,13 @@ export async function cameraFinish(renderer,scene,camera,rt,mobile){
  const type=rt.texture.type
  const ping=new T.WebGLRenderTarget(1,1,{type,depthBuffer:false})
  ping.texture.name='Camera.Linear'
+ const punchy=new URLSearchParams(globalThis.location?.search||'').get('look')!=='classic'
  const ao=new N8AOPostPass(scene,camera,2,2)
  ao.setQualityMode(mobile?'Performance':'Medium')
  Object.assign(ao.configuration,{
   halfRes:mobile&&renderer.extensions.has('EXT_color_buffer_float'),
   gammaCorrection:false,accumulate:false,depthMips:false,
-  aoRadius:.246,distanceFalloff:.91,intensity:.68,biasOffset:.0012
+  aoRadius:punchy?.28:.246,distanceFalloff:.91,intensity:punchy?.8:.68,biasOffset:.0012
  })
  ao.setDepthTexture(rt.depthTexture)
  // The bilateral filter for the large scale smooths away thin bevels,
@@ -74,11 +75,35 @@ export async function cameraFinish(renderer,scene,camera,rt,mobile){
  bright.fragmentShader=bright.fragmentShader.replace('gl_FragColor=texel*mask;',
   'gl_FragColor=vec4(texel.rgb*mask*texel.a,1.);')
  const tone=new ToneMappingEffect({mode:ToneMappingMode.AGX})
+ // Display grade. AgX alone leaves interiors flat: restore local contrast
+ // from the scene-linear neighbourhood (x), then add a gentle toe and
+ // shoulder (y). Eco and touch devices keep the curve and skip the taps.
+ // ?look=classic keeps the previous picture.
+ const punch=new T.Uniform(new T.Vector2(punchy&&!mobile?1:0,punchy?1:0))
  const colour=new Effect('DisplayColour',`
+  uniform vec2 punch;
+  float sceneLuma(vec2 p){return luminance(min(texture2D(inputBuffer,p).rgb,vec3(6.)));}
   void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
    float y=luminance(inputColor.rgb);
-   outputColor=vec4(max(vec3(0.),mix(vec3(y),inputColor.rgb,1.185)),1.);
-  }`,{blendFunction:BlendFunction.SRC})
+   vec3 c=max(vec3(0.),mix(vec3(y),inputColor.rgb,1.185));
+   if(punch.x>0.){
+    vec2 a=vec2(texelSize.x/texelSize.y,1.)*.0075,b=a*2.6;
+    float centre=sceneLuma(uv);
+    float near=sceneLuma(uv+a*vec2(1.,.0))+sceneLuma(uv+a*vec2(.5,.866))+sceneLuma(uv+a*vec2(-.5,.866))
+     +sceneLuma(uv-a*vec2(1.,.0))+sceneLuma(uv-a*vec2(.5,.866))+sceneLuma(uv-a*vec2(-.5,.866));
+    float far=sceneLuma(uv+b*vec2(.866,.5))+sceneLuma(uv+b*vec2(0.,1.))+sceneLuma(uv+b*vec2(-.866,.5))
+     +sceneLuma(uv-b*vec2(.866,.5))+sceneLuma(uv-b*vec2(0.,1.))+sceneLuma(uv-b*vec2(-.866,.5));
+    float mean=(centre+near+far*.6)/(7.+3.6);
+    float ratio=clamp((centre+.004)/(mean+.004),.72,1.4);
+    c*=pow(ratio,.34*punch.x);
+   }
+   if(punch.y>0.){
+    vec3 g=sqrt(min(c,vec3(1.)));
+    g=mix(g,g*g*(3.-2.*g),.3*punch.y);
+    c=g*g;
+   }
+   outputColor=vec4(c,1.);
+  }`,{blendFunction:BlendFunction.SRC,attributes:2,uniforms:new Map([['punch',punch]])})
  const vignette=new VignetteEffect({eskil:true,offset:.37,darkness:1,blendFunction:BlendFunction.SRC})
  const film=new EffectPass(camera,bloom,tone,colour,vignette)
  const low=new EffectPass(camera,tone,colour,vignette)
@@ -102,6 +127,7 @@ export async function cameraFinish(renderer,scene,camera,rt,mobile){
    edges.setSize(w,h)
    if(!eco)ao.setSize(w,h)
   }
+  punch.value.x=punchy&&!mobile&&!eco?1:0
   if(eco)return rt.texture
   interior.value=scene.userData.air.entry
   // Match the stronger short-range contacts on the repeated floor.
