@@ -310,6 +310,27 @@ export async function collection(store,key,pivot=null,hinges=null){
     if(metal){mat.metalness=id==='iron'?.64:.78;mat.roughness=id==='nickel'?.224:id==='brass'?.278:.36}
    }
    if(id==='lightstrip')store.markEmitter?.(mat)
+   // Level tops of hard finishes report their sheen in the coverage channel,
+   // where the compositor adds traced contact reflections.
+   const sheen=!store.gpu||cloth||softParts.has(id)?0:tex==='marble'||glass?1:metal?.8:
+    ['ash','walnut','timber','kOak','board','scandi','nyjo','rialto'].includes(tex)?.6:
+    ['lacquer','oyster','sage','graphite','oxide','lagoon','taupe'].includes(id)?.7:0
+   if(sheen){
+    const inner=mat.onBeforeCompile,key=mat.customProgramCacheKey()
+    mat.customProgramCacheKey=()=>key+'-top'
+    mat.onBeforeCompile=function(shader,renderer){
+     inner.call(this,shader,renderer)
+     shader.uniforms.topSheen={value:sheen}
+     shader.vertexShader='uniform float topSheen;varying float topFace;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+      vec3 topAxis=normal;
+      #ifdef USE_INSTANCING
+       topAxis=mat3(instanceMatrix)*topAxis;
+      #endif
+      topFace=step(.999,normalize(mat3(modelMatrix)*topAxis).y)*topSheen;`)
+     shader.fragmentShader='varying float topFace;\n'+shader.fragmentShader.replace('#include <dithering_fragment>',
+      '#include <dithering_fragment>\ngl_FragColor.a=1.-topFace;')
+    }
+   }
    if(!cloth&&!['lightstrip','leaf','lemon','peach','bread','oat','clayPot','bayLeaf'].includes(id)&&store.coat)
     store.coat(mat,glass?'glass':metal?'metal':id==='marble'?'marble':'wood')
    return mat
