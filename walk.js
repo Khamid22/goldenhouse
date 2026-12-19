@@ -5394,6 +5394,8 @@ const garage=new T.Group(),basement=[]
   return p
  }):[]
  const roomLamps=new Map(),lampRig={key:'',fade:0,list:[]}
+ // ?lamps=off keeps the fixtures dark outside the pilot, for comparison.
+ const lampsOff=new URLSearchParams(globalThis.location?.search||'').get('lamps')==='off'
  function registerLamps(key,meshes){
   const list=[],shades=[],m4=new T.Matrix4(),box=new T.Box3(),size=new T.Vector3()
   for(const pass of [0,1])for(const m of meshes){
@@ -5425,7 +5427,7 @@ const garage=new T.Group(),basement=[]
   if(key!==lampRig.key){
    lampRig.key=key;lampRig.fade=0
    const list=lampRig.list=[]
-   if(id){
+   if(id&&!lampsOff){
     if(furnished)list.push(...roomLamps.get(id)||[])
     const p=layouts[loc.apt]
     for(const [x,z] of p.rooms.find(r=>r.id===(loc.roomKey||'h'))?.lights||[])
