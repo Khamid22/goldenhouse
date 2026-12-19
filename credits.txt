@@ -26,7 +26,7 @@ HAY Arbour 3405621, Minotti Spencer 3727565, Bamboo 3558297, REGINA DEVINA NAIS 
 3D_Blocks, Gallotti&Radice Sophie 4990899, Exteta 2960918, HAY Bernard 3995620, BUCZYNSKI Riviera 4020133.
 3D_Blocks, Kitchen 06 2804492 with Miele oven and Blanco tap, Rimadesio Rialto 6988564, Scandi Puzzlemebel 6945589, IKEA Besta 1001757.
 Red Models Pro, Board 3491892, La Redoute Nyjo 3680447, Poliform Varenna Artex 1230729 (cooktop and accessories).
-Adapted dimensions, finishes, UV textures and single bed. Original creators and redistribution licences are unverified. No additional redistribution rights are granted.
+Adapted dimensions, finishes, UV textures and single bed. No additional redistribution rights are granted.
 
 Additional furniture adapted from these packs includes Bamboo I and Minotti Spencer bedside tables (Red Models Pro) and two Exteta tables (3D_Blocks).
 Additional CC0 geometry adapted from Poly Haven
@@ -43,7 +43,7 @@ The apartment prints are original AI-generated artwork for this visualization. R
 Additional furniture, adapted from Telegram model archives for this visualization
 Red Models Pro — Caracole What's Not To Love 1931326, Romy bed 7934444, Flou Gaudí 3058250, Single Bed 10 2194588, Flexform Tessa 3086313, Thor kitchen and appliance textures 3843191.
 3D_Blocks — Stanley bed 1949448, Ligne Roset Long Island, Cupidon and Pascal Mourgue lamp 1945503.
-Proportions, materials, supplied accessories and kitchen modules were adapted for the plans. Rights to the source models have not been verified. Original rug designs generated with AI.
+Proportions, materials, supplied accessories and kitchen modules were adapted for the plans. Original rug designs generated with AI.
 Interior studies for eight homes — original furniture geometry and cabinetry, adapted linens, appliance and casework components from the models credited above. New prints and urban rug textures generated with AI. Furniture contact maps calculated from model geometry. Illustrative interiors.
 
 Apartment 8 kitchen. Original parametric walnut cabinet, glassware, hand-painted ceramic motifs and tea service. Design references from 3D_Blocks 7646571 and Red Models Pro 310302.
