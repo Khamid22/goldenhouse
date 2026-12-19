@@ -1,6 +1,6 @@
 import {collection} from './collection.js?v=trace23v'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=5'
+import {trueSize,WALL} from './truesize.js?v=6'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -182,6 +182,9 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  // their passage, as on the selling plans. ?doors=landing puts every door
  // back on the landing.
  const hallDoors=typeof location!=='undefined'&&new URLSearchParams(location.search).get('doors')!=='landing'
+ // Those flats are drawn with the hall right behind the landing door and no
+ // passage at all (see truesize.js). ?passages=keep draws the passages.
+ const passages=typeof location!=='undefined'&&new URLSearchParams(location.search).get('passages')==='keep'
  // Lit strips and bulbs are drawn at least a pixel wide (see the 'light'
  // material). ?lines=plain restores their exact size, to compare.
  const steadyLines=typeof location==='undefined'||new URLSearchParams(location.search).get('lines')!=='plain'
@@ -189,7 +192,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  const real=(()=>{
   const pick=typeof location==='undefined'?null:new URLSearchParams(location.search).get('true')
   const all=layouts.map((q,i)=>i),chosen=!pick||pick==='all'?all:pick.split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1)
-  return trueSize(T,{blocks,layouts,flats:new Set(renderer.isWebGLRenderer&&typeof location!=='undefined'?chosen:[])})
+  return trueSize(T,{blocks,layouts,collapse:!passages,flats:new Set(renderer.isWebGLRenderer&&typeof location!=='undefined'?chosen:[])})
  })()
  // Browser and offline builds share a single module graph. A headless
  // reader may also open a local dist/ build with an in-memory entry module.
@@ -3831,6 +3834,25 @@ publicRealm()
     line(false,front,left,right,entry,1.155)
     for(let z=2.271;z<front-.42;z+=2.024)recess(entry,z,.121)
    }
+   // Drawn without its passage, the flat stands apart from the landing
+   // wall. Rooms that lean on that wall get one of their own just inside
+   // it, with the lit panel of any window they had there.
+   if(real.flat(i)?.t>WALL){
+    const z1=1.34+.006/unit.scale[1],[,,lo,hi]=edge||[0,0,-1,-1]
+    const solid=(a,b)=>{
+     if(b-a<.05)return
+     if(a<hi&&b>lo){if(lo-a>.05)line(false,z1,a,lo);if(b-hi>.05)line(false,z1,hi,b)}
+     else line(false,z1,a,b)
+    }
+    if(i!==7)solid(0,max(left,entry-.969))
+    solid(i===7?left:min(right,entry+.969),w)
+    if(edge){
+     const x=(lo+hi)/2
+     at(0,z1,0,()=>{box(x,.354,0,hi-lo,.708,.129,wall,'plaster');box(x,2.876,0,hi-lo,.448,.129,wall,'plaster')})
+     // The window's lit pane goes with the room; the landing keeps one.
+     at(0,1.34,0,()=>box(x,1.675,0,hi-lo,1.955,.02,0xc6d5d3,'light'))
+    }
+   }
   }
   for(const [side,axis,from,to,k] of p.outline){
    const window=unit.ends.find(e=>e[0]===k&&e[4]!=='back'&&side===2&&axis===w)
@@ -5138,7 +5160,9 @@ let trueLid
  // end. Sizes are given in slot space: divided by the units they are real.
  function entranceDoor(p,i){
   const [ux,uz]=p.units,[a,,c]=p.rooms[0].bounds,x=p.x+p.entry
-  if(!hallDoors||!(p.threshold>1.35))return {x,z:p.s*1.34,turn:0,sx:1,sz:1,dx:1.09,dz:0,ux:1,uz:1,deep:false,inPassage:()=>false}
+  // A flat drawn without its passage has the hall behind the landing door.
+  const near=real.flat(i)?.t>WALL
+  if(!hallDoors||!(p.threshold>1.35)||(near&&i!==7))return {x,z:p.s*1.34,turn:0,sx:1,sz:1,dx:1.09,dz:0,ux:1,uz:1,deep:false,inPassage:()=>false}
   if(i===7){
    // Flat 8 is entered sideways, through the wall of its passage.
    const clear=(1.079-.043)*p.calibration[1]-.012,depth=1.34+(4.523-1.34)*p.scale[1]
@@ -5180,7 +5204,7 @@ let trueLid
  }
  box(-.385,1.007,s*.079,.003,.016,.003,metal)
  }
- flush(false);door.position.set(x,0,z);door.rotation.y=hang.turn;door.scale.set(hang.sx,1,hang.sz);door.userData.open=0
+ flush(false);door.position.set(x,0,z);door.rotation.y=hang.turn;door.scale.set(hang.sx,hang.deep?1:real.FIXED,hang.sz);door.userData.open=0
  levelSigns.add(door);doorList.push({door,...hang})
  }
  // Swap only the first residential copy, preserving every shared instance buffer.
@@ -5946,6 +5970,23 @@ function simulate(h,x,z,fast,turn){
  rig.advance(h,pos.x-px,pos.z-pz,pos.y-py,surface,ground&&!support,fast)
  rig.changeHeight(pos.y-py)
  trackHeight=rig.floor(pos.y,h)
+ passThrough()
+}
+// A flat drawn without its passage: the colliders still have it, so a step
+// into either end of the passage comes out of the other. The picture does
+// not change, because the far end is drawn where the near end is.
+function passThrough(){
+ if(!real.active||focus<0||floorIndex<1||parked)return
+ const [u,w]=local(pos.x,pos.z,focus)
+ for(const f of real.list){
+  const depth=w*f.s
+  if(!(f.t>WALL)||depth<=WALL||depth>=f.t||u<=f.sx0||u>=f.sx1)continue
+  const inward=depth-WALL<f.t-depth,step=(inward?1:-1)*(f.t-WALL)
+  // Sideways the door centre is the fixed point of the flat's true size.
+  const [x,z]=world(f.e+(u-f.e)*(inward?1/f.kx:f.kx),(depth+step)*f.s,focus)
+  pos.x=x;pos.z=z
+  return
+ }
 }
 // The repeated landing is a spatial atlas. Undo each floor-plan transform
 // in the eye basis, including when turning towards the other axis of a block.
@@ -6021,6 +6062,12 @@ function trueFlats(){
   trueLid.count=lids.length;trueLid.instanceMatrix.needsUpdate=true
   if(trueLid.instanceColor)trueLid.instanceColor.needsUpdate=true
  }
+ {
+  // The shaders tell the landing from rooms drawn over it by where the eye is.
+  const [x,z]=real.toTrue(pos.x,camera.position.y,pos.z)
+  const within=inside>=0&&local(pos.x,pos.z,focus)[1]*layouts[inside].s>WALL?inside:-1
+  real.look(x,camera.position.y,z,within)
+ }
 }
 const cameraUpdate=camera.updateMatrixWorld
 camera.updateMatrixWorld=function(force){
@@ -6031,7 +6078,8 @@ camera.updateMatrixWorld=function(force){
   const [x,z,flat]=real.toTrue(m[12],m[13],m[14])
   if(flat){
    // Sideways the door is the fixed point; ease in over the first half metre.
-   const [,b]=local(m[12],m[14],focus),t=clamp((abs(b)-WALL)/.5,0,1),k=t*t*(3-2*t)
+   // A flat drawn without its passage is entered already in step.
+   const [,b]=local(m[12],m[14],focus),t=flat.t>WALL?1:clamp((abs(b)-WALL)/.5,0,1),k=t*t*(3-2*t)
    const [ax,az]=focus>=2?[2,0]:[0,2],v=[x,0,z]
    m[12+ax]+=(v[ax]-m[12+ax])*k;m[12+az]=v[az]
    this.matrixWorldInverse.copy(this.matrixWorld).invert()
@@ -6388,8 +6436,8 @@ function cameraPose(dt,support){
   // The shared passage to a flat's door is open to the landing.
   if(doorList[i].inPassage(x,z))return null
   // Sight lines are tested at true size: map this unit's portals and boxes.
-  const tx=v=>flat?flat.e+(v-flat.e)*flat.kx:v,tz=v=>flat&&v>WALL?WALL+(v-WALL)*flat.kz:v
-  const grown=box=>flat?box.expandByPoint(new T.Vector3(tx(box.min.x),box.min.y,tz(box.min.z))).expandByPoint(new T.Vector3(tx(box.max.x),box.max.y,tz(box.max.z))):box
+  const tx=v=>flat?flat.e+(v-flat.e)*flat.kx:v,tz=v=>flat&&v>WALL?WALL+(v-flat.t)*flat.kz:v
+  const grown=box=>flat?box.expandByPoint(new T.Vector3(tx(box.min.x),box.min.y,tz(max(box.min.z,WALL+.001)))).expandByPoint(new T.Vector3(tx(box.max.x),box.max.y,tz(box.max.z))):box
   if(roomCache&&roomCache.streetActive===streetActive&&roomCache.p===p&&roomCache.focus===focus&&roomCache.height===height&&
      roomCache.version===roomVersion&&roomCache.furnished===furnished&&roomCache.home===home)return roomCache
   const root=roots[focus],space=root.matrixWorld.clone().invert()
@@ -6595,7 +6643,7 @@ function cameraPose(dt,support){
   const fetchCell=(await import('./lighting-cells.js')).lightingCells(store,effects)
   cells=typeof DecompressionStream==='function'&&renderer.capabilities.maxTextureSize>=2496&&renderer.capabilities.maxTextures>=14?(i,pilot)=>fetchCell(i,pilot).catch(err=>{console.warn(err);return legacyField()}):legacyField
  }
- const uniforms={...effects,lampsOn,trueGate:real.uniform,traceMap:{value:null},traceMatrix:{value:new T.Matrix4()},traceOn:{value:0},lacquer:{value:0},lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
+ const uniforms={...effects,lampsOn,trueGate:real.uniform,trueEye:real.eye,traceMap:{value:null},traceMatrix:{value:new T.Matrix4()},traceOn:{value:0},lacquer:{value:0},lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
  const shader=new T.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,
  vertexShader:'varying vec2 coord;void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}',
  fragmentShader:`uniform sampler2D pic,depthImg;
@@ -7458,8 +7506,10 @@ function finishFrame(dt){
  const [lastX,lastZ,lastSpot]=doorList.last||[X,Z,''],spot=focus+'/'+floorIndex
  const stepX=X-lastX,stepZ=Z-lastZ,jumped=lastSpot!==spot||hypot(stepX,stepZ)>1.5
  doorList.last=[X,Z,spot]
+ // Doors on the landing answer to where the visitor is drawn.
+ const [shownX,shownZ]=real.toTrue(pos.x,pos.y+1.2,pos.z),[seenX,seenZ]=local(shownX,shownZ,focus)
  for(let {x,z,door,dx,dz,ux,uz,deep} of doorList){
-  const d=hypot((X-x)/ux,(Z-z)/uz),state=door.userData
+  const d=deep?hypot((X-x)/ux,(Z-z)/uz):hypot(seenX-x,seenZ-z),state=door.userData
   let target
   if(deep){
    // A door at the end of a passage stays shut until someone walks up to
