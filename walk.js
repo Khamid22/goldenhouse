@@ -4814,6 +4814,10 @@ publicRealm()
     }
     flat.decor.add(m)
    }
+   // Build the room's shader programs in the background before its furniture
+   // joins a visible floor. Otherwise the first frame that draws it stops
+   // to compile every new material at once.
+   if(!store.headless)await store.primeRoom?.(meshes)
    // Floor copies share the immutable instance attributes, including those
    // introduced after landing in a second building or returning to a floor.
    if(!store.headless){
@@ -6042,14 +6046,29 @@ function cameraPose(dt,support){
   if(!meshes.length)return
   const stage=new T.Group(),previous=renderer.getRenderTarget()
   for(const obj of meshes){
-   solarRig.receiver(obj.material)
+   solarRig?.receiver(obj.material)
    stage.children.push(obj)
   }
   renderer.setRenderTarget(rt)
   try{return renderer.compileAsync(stage,camera,scene)}
   finally{renderer.setRenderTarget(previous)}
  }
+ // The same for a streamed room, but never let a slow or lost compile hold
+ // the furniture back for long.
+ store.primeRoom=async meshes=>{
+  try{
+   const list=meshes.filter(m=>m.isMesh&&m.material&&!Array.isArray(m.material))
+   await Promise.race([store.prime(list),new Promise(done=>setTimeout(done,4000))])
+  }catch(e){}
+ }
  const fountain=airInfo.fountain=solarRig?(await import('./fountain.js')).fountain(scene,jetScene,jets,sprayDepth,sprayScreen,poolView,clock,weatherMode,sunDir,mobile,reflection):null
+ // Build the spray shaders before the fountain first comes into view.
+ {
+  const previous=renderer.getRenderTarget()
+  renderer.setRenderTarget(rt)
+  try{renderer.compileAsync(jetScene,camera).catch(()=>{})}catch(e){}
+  finally{renderer.setRenderTarget(previous)}
+ }
 
  // The buildings and shared floors are static until a level, hinge, lighting
  // rig or door changes. A reflected eye only moves the sky sphere. Keep
@@ -7029,9 +7048,13 @@ function finishFrame(dt){
  const survey=store.headless?null:globalThis.roomSurvey({
   T,layouts,objects:()=>focus===0&&floorIndex===1?suiteMeasures:store.layout.measures,fixtures,world,camera,H,active
  })
+ // One frame request at a time. A jump from the map pauses and resumes within
+ // a single frame; without the handle the old request survived and every
+ // jump added one more full render per frame.
+ let frameRequest=0
  function render(time){
  if(!playing)return
- requestAnimationFrame(render)
+ frameRequest=requestAnimationFrame(render)
  const dt=clamp((time-then)/1000,0,.1);then=time
  if(!active())return
  let key=k=>keys[k]?1:0
@@ -7080,5 +7103,5 @@ function finishFrame(dt){
  paint(dt)
  survey?.(loc,requested)
  }
- return {go,state,stop,toggle,weather,jump,prepare,noteTarget,elevator:rig.elevator,releaseControls,play(){if(!playing){playing=true;then=performance.now();requestAnimationFrame(render)}},pause(){playing=false;stop()}}
+ return {go,state,stop,toggle,weather,jump,prepare,noteTarget,elevator:rig.elevator,releaseControls,play(){if(!playing){playing=true;then=performance.now();cancelAnimationFrame(frameRequest);frameRequest=requestAnimationFrame(render)}},pause(){playing=false;cancelAnimationFrame(frameRequest);stop()}}
 }
