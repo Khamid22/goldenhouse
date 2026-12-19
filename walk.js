@@ -4767,6 +4767,8 @@ publicRealm()
   if(!suiteRoom(key))return sharedRoom(key)
   return store.share('services-'+key,async()=>{
    const meshes=await store.inject('A-2-1-'+key[2],{geo,finish:r=>roomFinish(key,r)})
+   // A standard wardrobe replaces the suite's sliding one, matching the other flats.
+   if(key==='0-b')meshes.push(...await collection(store,'0-bw'))
     await store.prime?.(meshes)
    for(const m of meshes){
     m.userData.room=key
