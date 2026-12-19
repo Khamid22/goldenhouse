@@ -182,6 +182,10 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  // their passage, as on the selling plans. ?doors=landing puts every door
  // back on the landing.
  const hallDoors=typeof location!=='undefined'&&new URLSearchParams(location.search).get('doors')!=='landing'
+ // Lit strips and bulbs are drawn at least a pixel wide (see the 'light'
+ // material). ?lines=plain restores their exact size, to compare.
+ const steadyLines=typeof location==='undefined'||new URLSearchParams(location.search).get('lines')!=='plain'
+ const thinLine={value:2.8/768}
  const real=(()=>{
   const pick=typeof location==='undefined'?null:new URLSearchParams(location.search).get('true')
   const all=layouts.map((q,i)=>i),chosen=!pick||pick==='all'?all:pick.split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1)
@@ -528,6 +532,31 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  mat.userData.surface=finish[2]
  }
  if(id==='glow'){mat.transparent=true;mat.depthWrite=false;mat.blending=T.AdditiveBlending;mat.userData.glow=true}
+ if(id==='light'&&renderer.isWebGLRenderer&&steadyLines){
+  // A lit strip narrower than a pixel lands on different samples from one
+  // frame to the next: it sparkles, and so do its bloom and its reflection
+  // in the floor. Draw every lit piece at least 1.4 pixels across and dim it
+  // by as much as it grew, so the light it gives stays the same.
+  mat.onBeforeCompile=program=>{
+   program.uniforms.thinLine=thinLine
+   program.vertexShader='uniform float thinLine;\nvarying float thinFade;\n'+program.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    thinFade=1.;
+    #ifdef USE_INSTANCING
+    {
+     vec3 size=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+     float depth=max(0.,-(modelViewMatrix*instanceMatrix*vec4(transformed,1.)).z);
+     float least=thinLine*depth/projectionMatrix[1][1];
+     vec3 grow=clamp(least/max(size,vec3(1e-5)),vec3(1.),vec3(6.));
+     transformed*=grow;
+     // A strip is seen across its second smallest side, a far bulb across two.
+     float a=min(grow.x,min(grow.y,grow.z)),c=max(grow.x,max(grow.y,grow.z)),b=grow.x+grow.y+grow.z-a-c;
+     thinFade=1./(a*b);
+    }
+    #endif`)
+   program.fragmentShader='varying float thinFade;\n'+program.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=thinFade;')
+  }
+  mat.customProgramCacheKey=()=>'light-steady'
+ }
  if(id==='ao'){mat.transparent=true;mat.depthWrite=false}
  // Pool colour is diffuse. Its reflected view and surface normal are composed once below.
  if(id==='water'){mat=new T.MeshPhongMaterial({shininess:72,specular:0xeeeeee})}
@@ -3034,6 +3063,9 @@ publicRealm()
     glow(s*(end-.057),1.534,.478*d,.579,3.32,-s*PI/2,0,0xcd8752)
    }
    box(s*(end-.091),1.683,0,.113,.342,.086,0x8c7253,'brass')
+   // The lamp hangs at eye height. Stop a step short of it, or the eye
+   // comes closer than the camera can draw and the lamp is cut away.
+   hit(s*(end-.09),0,.18,.9)
    for(let k of [-1,1]){
     box(s*(end-.097),1.683+k*.177,0,.09,.013,.065,0xfff4dd,'light')
     part('plane',s*(end-.063),1.683+k*.684,0,.79,1.035,1,0xffbe85,'ghWash',-s*PI/2,0,k<0?0:PI)
@@ -3218,6 +3250,8 @@ publicRealm()
  }
  for(let z of [5.45,7.15]){
  box(s*2.878,1.695,z,.106,.146,.085,0x866a47)
+ // At eye height too: keep the eye a step away from each sconce.
+ hit(s*2.845,z,.16,.22)
  cyl(s*2.808,1.695,z,.083,.36,0x8f826c,'ghChampagne')
  for(let n=0;n<12;n++)cyl(s*2.808+.041*cos(n*PI/6),1.695,z+.041*sin(n*PI/6),.005,.34,0x956f4c,'brass')
  for(let j of [-1,1]){
@@ -7293,6 +7327,7 @@ function finishFrame(dt){
  uniforms.curtain.value=lighting.active?(home?.dimmer||0):-1;uniforms.entry.value=airInfo.entry;uniforms.hasFurniture.value=furnished?1:0
  uniforms.section.value.set(cx,cz,cos(angle),sin(angle))
  uniforms.pixel.value.set(1/w,1/h);uniforms.fovScale.value=h*camera.projectionMatrix.elements[5]*.5
+ thinLine.value=2.8/h
  roomView=renderer.shadowMap.needsUpdate?null:roomForEye()
  if(roomView||elevations)camera.updateMatrixWorld()
  if(roomProbes&&renderer.shadowMap.needsUpdate===false)refreshRooms()
