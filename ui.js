@@ -231,7 +231,7 @@ async function start(target){
  soundscape.init();loading=true;closeDialog()
  const begin=$('begin');document.body.classList.add('loading');begin.disabled=true;begin.textContent='Загрузка модели…'
  try{
- if(!api){await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));api=await (await import('./walk.js?v=trace23w')).create({blocks,layouts,spots,captions,arrival:target})}
+ if(!api){await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));api=await (await import('./walk.js?v=trace23x')).create({blocks,layouts,spots,captions,arrival:target})}
  const travel=target?.lift&&!$('hud').hidden&&api.state().floor!==target.f
  if(travel){
   const direction=Math.sign(target.f-api.state().floor)
