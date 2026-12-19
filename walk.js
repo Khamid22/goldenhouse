@@ -7046,8 +7046,9 @@ const temporalMaterial=new T.ShaderMaterial({depthWrite:false,depthTest:false,un
 taaPass.add(new T.Mesh(new T.PlaneGeometry(2,2),temporalMaterial))
 const fullQuality=()=>cfg.quality==='high'||cfg.quality==='ultra'
 const classicLook=new URLSearchParams(globalThis.location?.search||'').get('look')==='classic'
-// ?taa=steady tries a resolve that settles on a still view (under test).
-const steadyResolve=new URLSearchParams(globalThis.location?.search||'').get('taa')==='steady'
+// The resolve settles on a still view, so outlines stop shimmering.
+// ?taa=plain or ?look=classic keeps the earlier resolve for comparison.
+const steadyResolve=!classicLook&&new URLSearchParams(globalThis.location?.search||'').get('taa')!=='plain'
 const adaptiveHigh=(w,h)=>cfg.quality==='auto'&&!constrained&&!mobile&&autoScale===1&&w*h<=2400000
 function prepareImage(w,h){
  const adaptive=adaptiveHigh(w,h)
