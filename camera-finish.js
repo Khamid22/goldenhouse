@@ -15,7 +15,7 @@ export async function cameraFinish(renderer,scene,camera,rt,mobile){
  Object.assign(ao.configuration,{
   halfRes:mobile&&renderer.extensions.has('EXT_color_buffer_float'),
   gammaCorrection:false,accumulate:false,depthMips:false,
-  aoRadius:punchy?.28:.246,distanceFalloff:.91,intensity:punchy?.8:.68,biasOffset:.0012
+  aoRadius:punchy?.28:.246,distanceFalloff:.91,intensity:punchy?.74:.68,biasOffset:.0012
  })
  ao.setDepthTexture(rt.depthTexture)
  // The bilateral filter for the large scale smooths away thin bevels,
@@ -83,23 +83,31 @@ export async function cameraFinish(renderer,scene,camera,rt,mobile){
  const colour=new Effect('DisplayColour',`
   uniform vec2 punch;
   float sceneLuma(vec2 p){return luminance(min(texture2D(inputBuffer,p).rgb,vec3(6.)));}
+  float alike(vec2 p,float centre){
+   float t=sceneLuma(p);
+   return mix(centre,t,1.-smoothstep(.07,.2,abs(t-centre)/(t+centre+.02)));
+  }
   void mainImage(const in vec4 inputColor,const in vec2 uv,out vec4 outputColor){
    float y=luminance(inputColor.rgb);
    vec3 c=max(vec3(0.),mix(vec3(y),inputColor.rgb,1.185));
    if(punch.x>0.){
+    // Surface texture only: a tap across an object's outline counts as the
+    // centre, so a wardrobe or door frame leaves no bright rim on the wall.
     vec2 a=vec2(texelSize.x/texelSize.y,1.)*.0075,b=a*2.6;
     float centre=sceneLuma(uv);
-    float near=sceneLuma(uv+a*vec2(1.,.0))+sceneLuma(uv+a*vec2(.5,.866))+sceneLuma(uv+a*vec2(-.5,.866))
-     +sceneLuma(uv-a*vec2(1.,.0))+sceneLuma(uv-a*vec2(.5,.866))+sceneLuma(uv-a*vec2(-.5,.866));
-    float far=sceneLuma(uv+b*vec2(.866,.5))+sceneLuma(uv+b*vec2(0.,1.))+sceneLuma(uv+b*vec2(-.866,.5))
-     +sceneLuma(uv-b*vec2(.866,.5))+sceneLuma(uv-b*vec2(0.,1.))+sceneLuma(uv-b*vec2(-.866,.5));
+    float near=alike(uv+a*vec2(1.,.0),centre)+alike(uv+a*vec2(.5,.866),centre)+alike(uv+a*vec2(-.5,.866),centre)
+     +alike(uv-a*vec2(1.,.0),centre)+alike(uv-a*vec2(.5,.866),centre)+alike(uv-a*vec2(-.5,.866),centre);
+    float far=alike(uv+b*vec2(.866,.5),centre)+alike(uv+b*vec2(0.,1.),centre)+alike(uv+b*vec2(-.866,.5),centre)
+     +alike(uv-b*vec2(.866,.5),centre)+alike(uv-b*vec2(0.,1.),centre)+alike(uv-b*vec2(-.866,.5),centre);
     float mean=(centre+near+far*.6)/(7.+3.6);
-    float ratio=clamp((centre+.004)/(mean+.004),.72,1.4);
+    float ratio=clamp((centre+.004)/(mean+.004),.86,1.16);
     c*=pow(ratio,.34*punch.x);
    }
    if(punch.y>0.){
+    // A gentle toe for depth. Highlights keep the tone mapper's own roll-off.
     vec3 g=sqrt(min(c,vec3(1.)));
-    g=mix(g,g*g*(3.-2.*g),.3*punch.y);
+    vec3 curve=g*g*(3.-2.*g);
+    g=mix(g,curve,.14*punch.y*(1.-smoothstep(.42,.62,g)));
     c=g*g;
    }
    outputColor=vec4(c,1.);
