@@ -112,7 +112,7 @@ function drawings(front){
  return t
 }
 
-export function frontages(reflection,weather){
+export function frontages(reflection,weather,trueSize=''){
  const room=new InteriorMappingMaterial({
   instanced:true,planeSize:new T.Vector2(1,1),depth:1.18,backScale:.62,
   backAtlas:drawings(false),backAtlasCols:6,backAtlasRows:6,
@@ -152,9 +152,10 @@ export function frontages(reflection,weather){
   vertexShader:`
    attribute float loggia;
    varying vec3 world,n;varying float shade;varying vec2 edge;
+   ${trueSize||'vec3 toTrue(vec3 p){return p;}'}
    void main(){
     mat4 m=modelMatrix*instanceMatrix;
-    world=(m*vec4(position.xy,loggia>1.5?.047:.008,1.)).xyz;
+    world=toTrue((m*vec4(position.xy,loggia>1.5?.047:.008,1.)).xyz);
     n=normalize(m[2].xyz);edge=position.xy;
     shade=fract(dot(m[3].xyz,vec3(.367,.175,.263)));
     gl_Position=projectionMatrix*viewMatrix*vec4(world,1.);

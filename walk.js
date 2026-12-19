@@ -1,5 +1,6 @@
 import {collection} from './collection.js?v=trace23i'
 import * as T from './vendor/three.module.min.js'
+import {trueSize,WALL} from './truesize.js?v=1'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -175,6 +176,9 @@ function surface(id){
 }
 export async function create({blocks,layouts,spots,captions=[],arrival}){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(65,1,.078,340),canvas3=document.createElement('canvas'),gl=canvas3.getContext('webgl2',{powerPreference:'high-performance'}),renderer=gl?new T.WebGLRenderer({canvas:canvas3,context:gl}):await (await import('./soft.js?v=13')).software()
+ // Flats drawn at their real plan size (see truesize.js). Preview: ?true=2,6
+ const real=trueSize(T,{blocks,layouts,H:3.25,flats:new Set((typeof location==='undefined'?'':new URLSearchParams(location.search).get('true')||'')
+  .split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1))})
  // Browser and offline builds share a single module graph. A headless
  // reader may also open a local dist/ build with an in-memory entry module.
  const modules=typeof Image==='undefined'
@@ -427,7 +431,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  // The reflection probe sees the same court and sky as the visitor. Sample it
  // with box projection for the opposite block, leaving sky rays uncorrected.
  const reflection={value:null}
- const elevations=solarRig?(await import('./frontages.js')).frontages(reflection,weatherMode):null
+ const elevations=solarRig?(await import('./frontages.js')).frontages(reflection,weatherMode,real.glsl):null
  function glazing(mat,id){
   // Real shop windows look through to the fitted interior.
   mat.map=null
@@ -5742,7 +5746,7 @@ function simulate(h,x,z,fast,turn){
   const [u,w]=local(pos.x,pos.z,0)
   const d=hypot(u+14.09,w-2.87),s=min(1,h*3.75/max(.001,d))
   move((-14.09-u)*s,(2.87-w)*s)
- }else if(vx||vz){const [sx,sz]=basisAt(px,pz);move(dx*sx,dz*sz)}
+ }else if(vx||vz){const [sx,sz]=basisAt(px,pz,true);move(dx*sx,dz*sz)}
  if(abs(pos.x-px)<.000001&&abs(dx)>.000001)vx=0
  if(abs(pos.z-pz)<.000001&&abs(dz)>.000001)vz=0
  const support=feet()
@@ -5759,21 +5763,42 @@ function simulate(h,x,z,fast,turn){
 }
 // The repeated landing is a spatial atlas. Undo each floor-plan transform
 // in the eye basis, including when turning towards the other axis of a block.
-function basisAt(x,z){
+// A true-size flat needs no eye transform: its geometry is drawn at plan
+// size. Only the walking step is converted, at the inner face of its
+// entrance wall, because the colliders are still in slot space.
+function basisAt(x,z,walking){
  if(focus<0||floorIndex<1||parked)return [1,1]
  const [a,b]=local(x,z,focus)
  const q=layouts.find(q=>q.s*b>1.34&&a>=q.x&&a<q.x+q.w)
  if(!q)return [1,1]
- const t=clamp((abs(b)-1.34)/.469,0,1),w=t*t*(3-2*t)
+ let w
+ if(real.flat(layouts.indexOf(q))){
+  if(!walking)return [1,1]
+  w=abs(b)>WALL?1:0
+ }else{
+  const t=clamp((abs(b)-1.34)/.469,0,1);w=t*t*(3-2*t)
+ }
  const sx=1+(q.units[0]-1)*w,sz=1+(q.units[1]-1)*w
  return focus>=2?[sz,sx]:[sx,sz]
 }
 const cameraUpdate=camera.updateMatrixWorld
 camera.updateMatrixWorld=function(force){
  cameraUpdate.call(this,force)
+ const m=this.matrixWorld.elements
+ if(real.active&&focus>=0&&floorIndex>=1&&!parked){
+  // The pose is kept in slot space. Put the eye where that spot is drawn.
+  const [x,z,flat]=real.toTrue(m[12],m[13],m[14])
+  if(flat){
+   // Sideways the door is the fixed point; ease in over the first half metre.
+   const [,b]=local(m[12],m[14],focus),t=clamp((abs(b)-WALL)/.5,0,1),k=t*t*(3-2*t)
+   const [ax,az]=focus>=2?[2,0]:[0,2],v=[x,0,z]
+   m[12+ax]+=(v[ax]-m[12+ax])*k;m[12+az]=v[az]
+   this.matrixWorldInverse.copy(this.matrixWorld).invert()
+   return
+  }
+ }
  const [sx,sz]=basisAt(this.position.x,this.position.z)
  if(sx===1&&sz===1)return
- const m=this.matrixWorld.elements
  for(const j of [0,4,8]){m[j]*=sx;m[j+2]*=sz}
  this.matrixWorldInverse.copy(this.matrixWorld).invert()
 }
@@ -6118,7 +6143,10 @@ function cameraPose(dt,support){
   if(y<.10||y>2.99||abs(z)<1.63||abs(z)>9.19)return null
   const i=layouts.findIndex(p=>z*p.s>0&&x>p.x+.09&&x<p.x+p.w-.09)
   if(i<0)return null
-  const p=layouts[i]
+  const p=layouts[i],flat=real.flat(i)
+  // Sight lines are tested at true size: map this unit's portals and boxes.
+  const tx=v=>flat?flat.e+(v-flat.e)*flat.kx:v,tz=v=>flat&&v>WALL?WALL+(v-WALL)*flat.kz:v
+  const grown=box=>flat?box.expandByPoint(new T.Vector3(tx(box.min.x),box.min.y,tz(box.min.z))).expandByPoint(new T.Vector3(tx(box.max.x),box.max.y,tz(box.max.z))):box
   if(roomCache&&roomCache.streetActive===streetActive&&roomCache.p===p&&roomCache.focus===focus&&roomCache.height===height&&
      roomCache.version===roomVersion&&roomCache.furnished===furnished&&roomCache.home===home)return roomCache
   const root=roots[focus],space=root.matrixWorld.clone().invert()
@@ -6129,7 +6157,8 @@ function cameraPose(dt,support){
   for(let j=0;j<cuts.length-1;j++){
    const span=cuts[j+1]-cuts[j],center=p.x+p.bays[j][0]
    const balcony=openBay(p,center-p.x),radius=balcony?span/2:p.bays[j][1]*.5+.07
-   const box=new T.Box3(new T.Vector3(center-radius,height+(balcony?0:.47),9.29),new T.Vector3(center+radius,height+(balcony?3.06:2.71),9.42))
+   const box=new T.Box3(new T.Vector3(tx(center-radius),height+(balcony?0:.47),tz(9.29)),new T.Vector3(tx(center+radius),height+(balcony?3.06:2.71),tz(9.42))),flip=box.min.x>box.max.x
+   if(flip)[box.min.x,box.max.x]=[box.max.x,box.min.x]
    windows.push({box,world:box.clone().applyMatrix4(toWorld)})
   }
   const outside=[],interior=[],away=[],walls=[]
@@ -6174,7 +6203,7 @@ function cameraPose(dt,support){
      if(unit.intersectsBox(piece)){part.union(piece);ids.push(k)}
     }
     if(part.isEmpty())away.push(m)
-    else interior.push({mesh:m,world:part.expandByScalar(.03).applyMatrix4(toWorld),subset:selectInstances(m,ids,p)})
+    else interior.push({mesh:m,world:grown(part.expandByScalar(.03)).applyMatrix4(toWorld),subset:selectInstances(m,ids,p)})
    }else if(!bounds.intersectsBox(unit)){
     if(bounds.max.z<9.29)away.push(m)
     else outside.push({mesh:m,bounds})
@@ -6183,7 +6212,7 @@ function cameraPose(dt,support){
   const basin=pool.getBoundingBox(new T.Box3()).applyMatrix4(space)
   const center=p.x+p.entry
   const door=new T.Box3(new T.Vector3(center-.72,height-.08,1.16),new T.Vector3(center+.72,height+2.51,1.57)).applyMatrix4(toWorld)
-  return roomCache={streetActive,version:roomVersion,p,height,focus,furnished,home,away,interior,outside,windows,basin,door,walls,crowns}
+  return roomCache={streetActive,version:roomVersion,p,height,focus,furnished,home,away,interior,outside,windows,basin,door,walls,crowns,tx,tz}
  }
  function clipRoom(eye,origin=eye.position){
   if(!roomView||renderer.shadowMap.needsUpdate)return
@@ -6191,8 +6220,10 @@ function cameraPose(dt,support){
   // An opening entrance requires the hall only inside the door's sight cone.
   // Expand the portal on all sides to keep trim and oblique views intact.
   const entry=doorList[layouts.indexOf(p)]
-  const [x,z]=local(origin.x,origin.z,focus),y=origin.y
-  const depth=p.s*z,d=9.35-depth
+  const [slotX,slotZ]=local(origin.x,origin.z,focus),y=origin.y,{tx,tz}=roomView
+  // The walking eye is kept in slot space; mirror eyes are already at true size.
+  const slot=eye===camera
+  const x=slot?tx(slotX):slotX,depth=slot?tz(p.s*slotZ):p.s*slotZ,d=tz(9.35)-depth,glass=tz(9.29)
   clipFrustum.setFromProjectionMatrix(clipMatrix.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse))
   if(abs(entry.door.position.x-entry.x)>.001&&clipFrustum.intersectsBox(roomView.door)){if(eye===camera)roomView.seesBasin=true;return}
   for(const w of windows){
@@ -6209,7 +6240,7 @@ function cameraPose(dt,support){
    }
   }
   function throughOpening(box){
-   const front=max(9.29,box.min.z)-depth,back=box.max.z-depth
+   const front=max(glass,box.min.z)-depth,back=box.max.z-depth
    if(back<front)return false
    for(const w of windows){
     if(!w.active||front>w.limit)continue
@@ -6496,6 +6527,7 @@ function cameraPose(dt,support){
   float fade=smoothstep(.004,.05,min(border.x,border.y))*(1.-smoothstep(.55,1.,hit/reach));
   return vec4(min(c,vec3(2.6)),fade);
  }
+ ${real.glsl}
  void main(){
  vec4 visible=texture2D(pic,coord);
  vec3 color=visible.rgb;
@@ -6505,6 +6537,8 @@ function cameraPose(dt,support){
  vec3 world=(cam*vec4(z*p/(pixel*fovScale),-z,1.)).xyz;
  vec2 q=world.xz-section.xy;
  vec2 localPos=vec2(dot(q,vec2(section.z,-section.w)),dot(q,section.wz));
+ // world is where the surface is drawn. The bakes are indexed in slot space.
+ localPos=slotAt(localPos,world.y);
  vec3 origin=cam[3].xyz,ray=world-origin,dir=normalize(ray);
  vec3 grad=cross(dFdx(world),dFdy(world));
  vec3 surf=grad*inversesqrt(max(1.e-16,dot(grad,grad)));
@@ -6652,7 +6686,7 @@ function cameraPose(dt,support){
  color*=mix(vec3(1.,.99,.95),vec3(1.1,1.042,1.),sunHeight);
  if(floorLevel>2.&&weatherMode<4.5){
   vec2 eyeXZ=origin.xz-section.xy;
-  float nearWindow=smoothstep(7.17,9.35,abs(dot(eyeXZ,section.wz)));
+  float nearWindow=smoothstep(7.17,9.35,abs(slotAt(vec2(dot(eyeXZ,vec2(section.z,-section.w)),dot(eyeXZ,section.wz)),origin.y).y));
   float adaptation=entry*smoothstep(2.,9.,z)*(1.-.62*nearWindow);
   // Eyes adapted to the room see brighter daylight through its windows.
   // Ease towards exterior metering as the eye reaches a loggia.
