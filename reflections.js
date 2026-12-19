@@ -51,7 +51,7 @@ vec4 roomLight(vec3 ray,float rough){
 // Reuse the same storage for an apartment, with at most ten named rooms.
 // Blocks are quarter-turns. Transform the actual room corners into world
 // space, so neither mirrored plans nor a rotated wing rotate the world cube.
-export function rooms({renderer,scene,sky,camera,roots,mats,clip,restore}){
+export function rooms({renderer,scene,sky,camera,roots,mats,clip,restore,place=v=>v}){
  // Upload contiguous vectors. Three can skip flattening ten Vector objects
  // for each array on every reflective draw, including the planar passes.
  const vectors=n=>({value:new Float32Array(10*n)})
@@ -163,6 +163,7 @@ export function rooms({renderer,scene,sky,camera,roots,mats,clip,restore}){
  }
  let owner='',atlas,cube,generator,filtered,tiles=[],pending='',done='',settled=0
  let previousDoor,stableDoor,previousFrame
+ const spot=new T.Vector3()
  function release(){
   roomCount.value=0;roomMap.value=null
   if(!owner)return
@@ -235,9 +236,7 @@ export function rooms({renderer,scene,sky,camera,roots,mats,clip,restore}){
     const lamp=room?.lights?.[j]
     if(!lamp)break
     const u=layout.x+lamp[0],v=layout.s*lamp[1],m=transform.elements
-    target[j*4]=m[0]*u+m[8]*v+m[12]
-    target[j*4+1]=m[13]+2.976
-    target[j*4+2]=m[2]*u+m[10]*v+m[14]
+    place(spot.set(m[0]*u+m[8]*v+m[12],m[13]+2.976,m[2]*u+m[10]*v+m[14])).toArray(target,j*4)
     target[j*4+3]=1
    }
   }
@@ -263,7 +262,7 @@ export function rooms({renderer,scene,sky,camera,roots,mats,clip,restore}){
   const {id,bounds:[x,z,X,Z]}=wanted
   let tile=tiles.find(t=>t.id===id)
   if(!tile){
-   const point=(u,y,v)=>new T.Vector3(layout.x+u,y,layout.s*v).applyMatrix4(transform)
+   const point=(u,y,v)=>place(new T.Vector3(layout.x+u,y,layout.s*v).applyMatrix4(transform))
    const bounds=new T.Box3().setFromPoints([point(x,.014,z),point(X,3.025,'ov'.includes(id)?10.32:Z>9?9.54:Z)])
    const mid=bounds.getCenter(new T.Vector3()),half=bounds.getSize(new T.Vector3()).multiplyScalar(.5)
    // Leave clearance for the shower screens and the hanging clothes.

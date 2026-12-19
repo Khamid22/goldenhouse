@@ -112,7 +112,7 @@ function drawings(front){
  return t
 }
 
-export function frontages(reflection,weather,trueSize=''){
+export function frontages(reflection,weather,real){
  const room=new InteriorMappingMaterial({
   instanced:true,planeSize:new T.Vector2(1,1),depth:1.18,backScale:.62,
   backAtlas:drawings(false),backAtlasCols:6,backAtlasRows:6,
@@ -148,11 +148,11 @@ export function frontages(reflection,weather,trueSize=''){
  // Independent thin-film reflection above the recessed window image. Both
  // layers are front-facing only, so real rooms see straight out to the court.
  const glass=new T.ShaderMaterial({transparent:true,depthWrite:false,
-  uniforms:{courtMap:reflection,weather},
+  uniforms:{courtMap:reflection,weather,trueGate:real.uniform},
   vertexShader:`
    attribute float loggia;
    varying vec3 world,n;varying float shade;varying vec2 edge;
-   ${trueSize||'vec3 toTrue(vec3 p){return p;}'}
+   ${real.glsl}
    void main(){
     mat4 m=modelMatrix*instanceMatrix;
     world=toTrue((m*vec4(position.xy,loggia>1.5?.047:.008,1.)).xyz);

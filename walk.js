@@ -1,6 +1,6 @@
 import {collection} from './collection.js?v=trace23h'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=1'
+import {trueSize,WALL} from './truesize.js?v=2'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -176,9 +176,13 @@ function surface(id){
 }
 export async function create({blocks,layouts,spots,captions=[],arrival}){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(65,1,.078,340),canvas3=document.createElement('canvas'),gl=canvas3.getContext('webgl2',{powerPreference:'high-performance'}),renderer=gl?new T.WebGLRenderer({canvas:canvas3,context:gl}):await (await import('./soft.js?v=13')).software()
- // Flats drawn at their real plan size (see truesize.js). Preview: ?true=2,6
- const real=trueSize(T,{blocks,layouts,H:3.25,flats:new Set((typeof location==='undefined'?'':new URLSearchParams(location.search).get('true')||'')
-  .split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1))})
+ // Flats are drawn at their real plan size while you are in them (see
+ // truesize.js). ?true=off restores the squeezed rooms, ?true=2,6 limits it.
+ const real=(()=>{
+  const pick=typeof location==='undefined'?null:new URLSearchParams(location.search).get('true')
+  const all=layouts.map((q,i)=>i),chosen=pick?pick.split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1):all
+  return trueSize(T,{blocks,layouts,flats:new Set(renderer.isWebGLRenderer&&typeof location!=='undefined'?chosen:[])})
+ })()
  // Browser and offline builds share a single module graph. A headless
  // reader may also open a local dist/ build with an in-memory entry module.
  const modules=typeof Image==='undefined'
@@ -431,7 +435,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  // The reflection probe sees the same court and sky as the visitor. Sample it
  // with box projection for the opposite block, leaving sky rays uncorrected.
  const reflection={value:null}
- const elevations=solarRig?(await import('./frontages.js')).frontages(reflection,weatherMode,real.glsl):null
+ const elevations=solarRig?(await import('./frontages.js?v=2')).frontages(reflection,weatherMode,real):null
  function glazing(mat,id){
   // Real shop windows look through to the fitted interior.
   mat.map=null
@@ -4223,6 +4227,8 @@ publicRealm()
  }
  const sharedRooms=new Set(store.layout.keys)
  let roomVersion=0
+ const clashing=new Set()
+let trueLid
  async function finish({id,photo,ratio}){
   if(photo!==undefined){
    if(!assets['gh'+photo]&&!store.headless)await store.share('preview-'+photo,()=>loadPrint(photo))
@@ -4985,7 +4991,7 @@ publicRealm()
   // The individual originals have tighter bounds for indoor portal clipping.
   // On a balcony the view spans several other wings. Their repeated
   // interiors and cladding can share the street's world-space draws.
-  const grouped=!parked&&(focus<0||floorIndex>0&&abs(local(pos.x,pos.z,focus)[1])>7.8)
+  const grouped=!parked&&!clashing.size&&(focus<0||floorIndex>0&&abs(local(pos.x,pos.z,focus)[1])>7.8)
   if(grouped)distantProps()
   if(streetActive===grouped)return
   streetActive=grouped
@@ -5374,6 +5380,7 @@ const garage=new T.Group(),basement=[]
    light.position.set(x,y,z);lamps.add(light)
   }
   roots[0].add(lamps)
+  lamps.children.forEach(real.follow)
  }
  let pilot=null
  function insidePilot(loc){return store.gpu&&focus===0&&floorIndex===1&&loc.apt===0}
@@ -5382,6 +5389,7 @@ const garage=new T.Group(),basement=[]
    const {bindLighting}=await import('./lighting.js?v=trace23p7f')
    pilot=await bindLighting({store,root:roots[0],base:fix.children[0],decor:decor.children[0],mats,settings:lighting,
     changed(){doorRevision++;roomVersion++;renderer.shadowMap.needsUpdate=true}})
+   roots[0].traverse(o=>{if(o.isPointLight)real.follow(o)})
   })
  }
  if(store.gpu){
@@ -5781,11 +5789,54 @@ function basisAt(x,z,walking){
  const sx=1+(q.units[0]-1)*w,sz=1+(q.units[1]-1)*w
  return focus>=2?[sz,sx]:[sx,sz]
 }
+// Draw at true size the flat the visitor stands in, and any whose entrance
+// is close enough to open. Everything else keeps the building's outline.
+function trueFlats(){
+ if(!real.active)return
+ let mask=0,inside=-1
+ if(focus>=0&&floorIndex>=1&&!parked){
+  const [u,w]=local(pos.x,pos.z,focus)
+  // One flat at a time on each side of the landing: true-size neighbours
+  // are wider than their slots and would stand in each other's rooms.
+  const near=[-1,-1],reach=[3.3,3.3]
+  for(const [i,q] of layouts.entries()){
+   if(!real.flat(i))continue
+   if(q.s*w>1.34&&u>=q.x&&u<q.x+q.w)inside=i
+   const d=hypot(u-q.x-q.entry,w-q.s*1.34),side=q.s>0?0:1
+   if(d<reach[side]){reach[side]=d;near[side]=i}
+  }
+  if(inside>=0)mask=1<<inside
+  else for(const i of near)if(i>=0)mask|=1<<i
+ }
+ if(real.update(max(focus,0),floorIndex*H,mask)){
+  renderer.shadowMap.needsUpdate=true;roomVersion++
+  // The building's ceiling follows the slots. Give each true-size flat its own.
+  if(!trueLid){
+   trueLid=new T.InstancedMesh(new T.BoxGeometry(1,1,1),mats.plain,2)
+   trueLid.frustumCulled=false;trueLid.receiveShadow=true;scene.add(trueLid)
+  }
+  const lids=real.ceilings(),block=max(focus,0),turn=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),blocks[block][2])
+  lids.forEach(([u,y,v,w,h,d],k)=>{
+   const [x,z]=world(u,v,block)
+   trueLid.setMatrixAt(k,new T.Matrix4().compose(new T.Vector3(x,y,z),turn,new T.Vector3(w,h,d)))
+   trueLid.setColorAt(k,new T.Color(ivory))
+  })
+  trueLid.count=lids.length;trueLid.instanceMatrix.needsUpdate=true
+  if(trueLid.instanceColor)trueLid.instanceColor.needsUpdate=true
+ }
+ // A deep flat can reach past a neighbouring building. Hide that building
+ // from its rooms rather than have a window face the inside of a wall.
+ const hide=inside<0?[]:real.clash(focus,inside)
+ if(hide.length===clashing.size&&hide.every(j=>clashing.has(j)))return
+ clashing.clear();for(const j of hide)clashing.add(j)
+ roots.forEach((root,j)=>root.visible=!clashing.has(j))
+ roomVersion++
+}
 const cameraUpdate=camera.updateMatrixWorld
 camera.updateMatrixWorld=function(force){
  cameraUpdate.call(this,force)
  const m=this.matrixWorld.elements
- if(real.active&&focus>=0&&floorIndex>=1&&!parked){
+ if(real.active){
   // The pose is kept in slot space. Put the eye where that spot is drawn.
   const [x,z,flat]=real.toTrue(m[12],m[13],m[14])
   if(flat){
@@ -6320,7 +6371,7 @@ function cameraPose(dt,support){
    nearest=d;selected=m
   }
   if(!selected)return
-  const {x:u,z:v,radius}=selected,[X,Z]=world(u,v,focus)
+  const {x:u,z:v,radius}=selected,[slotX,slotZ]=world(u,v,focus),[X,Z]=real.toTrue(slotX,level+1.622,slotZ)
   disk.set(u,level+1.622,v,radius)
   diskNormal.set(selected.nx,selected.nz)
   bathView.capture(disk.y,{x:X,z:Z,angle:Math.atan2(selected.nx,selected.nz)})
@@ -6351,7 +6402,7 @@ function cameraPose(dt,support){
   const fetchCell=(await import('./lighting-cells.js')).lightingCells(store,effects)
   cells=typeof DecompressionStream==='function'&&renderer.capabilities.maxTextureSize>=2496&&renderer.capabilities.maxTextures>=14?(i,pilot)=>fetchCell(i,pilot).catch(err=>{console.warn(err);return legacyField()}):legacyField
  }
- const uniforms={...effects,lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
+ const uniforms={...effects,trueGate:real.uniform,lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
  const shader=new T.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,
  vertexShader:'varying vec2 coord;void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}',
  fragmentShader:`uniform sampler2D pic,depthImg;
@@ -6819,8 +6870,10 @@ function cameraPose(dt,support){
  const capture=new T.WebGLCubeRenderTarget(mobile?128:256,{generateMipmaps:true,minFilter:T.LinearMipmapLinearFilter})
  const courtCamera=new T.CubeCamera(.16,340,capture)
  courtCamera.position.set(0,5,4)
- if(store.gpu&&hdr)roomProbes=(await import('./reflections.js')).rooms({
-  renderer,scene,sky,camera,roots,mats,clip:clipRoom,restore:restoreRoom})
+ if(store.gpu&&hdr)roomProbes=(await import('./reflections.js?v=2')).rooms({
+  renderer,scene,sky,camera,roots,mats,clip:clipRoom,restore:restoreRoom,
+  // Probe boxes and eyes follow the rooms to where they are drawn.
+  place:v=>{const [x,z]=real.toTrue(v.x,v.y,v.z);v.x=x;v.z=z;return v}})
  function refreshRooms(){
   const loc=state(),p=layouts[loc.apt]
   if(!p){roomProbes.release();return}
@@ -7085,7 +7138,9 @@ function finishFrame(dt){
  }
  let lastLabel=''
  const survey=store.headless?null:globalThis.roomSurvey({
-  T,layouts,objects:()=>focus===0&&floorIndex===1?suiteMeasures:store.layout.measures,fixtures,world,camera,H,active
+  T,layouts,objects:()=>focus===0&&floorIndex===1?suiteMeasures:store.layout.measures,fixtures,camera,H,active,
+  // Footprints are outlined where the furniture is drawn.
+  world:(x,z,b)=>{const [u,v]=world(x,z,b);return real.toTrue(u,floorIndex*H+.065,v)}
  })
  // One frame request at a time. A jump from the map pauses and resumes within
  // a single frame; without the handle the old request survived and every
@@ -7106,6 +7161,7 @@ function finishFrame(dt){
  for(let step=0;step<parts;step++)simulate(dt/parts,x,z,fast,turnKey)
  const support=feet(),surface=footing()
  const loc=state()
+ trueFlats()
  sound?.update(pos,yaw,focus>=0,surface==='stone'||surface==='stairs',surface==='lawn',climate===3&&!parked,climate===5,parked,
   loc.roomKey,loc.apt===0&&special()?(home.windowOpening||0)*(loc.roomKey==='l'?1:.28):0)
  if(focus>=0&&floorIndex){
