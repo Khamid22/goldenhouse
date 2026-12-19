@@ -6234,7 +6234,7 @@ function cameraPose(dt,support){
   scene.traverseVisible(m=>{
    // Only static instance batches. Moving doors and the interactive
    // furniture have independent transforms and stay on the normal path.
-   if(!m.isInstancedMesh||!m.instanceColor||m.parent.parent===levelSigns||
+   if(!m.isInstancedMesh||!m.instanceColor||m===trueLid||m.parent.parent===levelSigns||
       m.parent===levelSigns||vestibules.some(v=>v.leaves.includes(m.parent)))return
    const deck=m.parent.parent===fix||m.parent.parent===decor
    if(deck&&m.parent.position.y!==height){away.push(m);return}
