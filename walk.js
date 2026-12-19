@@ -3199,8 +3199,9 @@ publicRealm()
  if(ground)partition(s*18.38,0,.11,19.13)
  else{
   // Skirting and cornice project 38 mm past each length: keep the corridor's
-  // inside the entrance walls, short of where the flats begin.
-  const X=s*18.48,half=WALL-.04,far=9.565
+  // inside the entrance walls, short of 1.345 where a flat's hold begins
+  // (BACK in truesize.js).
+  const X=s*18.48,half=1.3,far=9.565
   partition(X,0,.11,2*half)
   for(const t of [-1,1])partition(X,t*(far+half+.001)/2,.11,far-half-.001)
  }
