@@ -5808,12 +5808,16 @@ function trueFlats(){
   if(inside>=0)mask=1<<inside
   else for(const i of near)if(i>=0)mask|=1<<i
  }
- if(real.update(max(focus,0),floorIndex*H,mask)){
+ // A deep flat can reach past a neighbouring building. Leave that building
+ // out of the picture from its rooms, rather than have a window face the
+ // inside of a wall. It still casts its shadow.
+ const hide=inside<0?-1:real.clash(focus,inside)[0]??-1
+ if(real.update(max(focus,0),floorIndex*H,mask,hide)){
   renderer.shadowMap.needsUpdate=true;roomVersion++
   // The building's ceiling follows the slots. Give each true-size flat its own.
   if(!trueLid){
    trueLid=new T.InstancedMesh(new T.BoxGeometry(1,1,1),mats.plain,2)
-   trueLid.frustumCulled=false;trueLid.receiveShadow=true;scene.add(trueLid)
+   trueLid.frustumCulled=false;trueLid.receiveShadow=trueLid.castShadow=true;scene.add(trueLid)
   }
   const lids=real.ceilings(),block=max(focus,0),turn=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),blocks[block][2])
   lids.forEach(([u,y,v,w,h,d],k)=>{
@@ -5824,13 +5828,6 @@ function trueFlats(){
   trueLid.count=lids.length;trueLid.instanceMatrix.needsUpdate=true
   if(trueLid.instanceColor)trueLid.instanceColor.needsUpdate=true
  }
- // A deep flat can reach past a neighbouring building. Hide that building
- // from its rooms rather than have a window face the inside of a wall.
- const hide=inside<0?[]:real.clash(focus,inside)
- if(hide.length===clashing.size&&hide.every(j=>clashing.has(j)))return
- clashing.clear();for(const j of hide)clashing.add(j)
- roots.forEach((root,j)=>root.visible=!clashing.has(j))
- roomVersion++
 }
 const cameraUpdate=camera.updateMatrixWorld
 camera.updateMatrixWorld=function(force){

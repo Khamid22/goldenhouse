@@ -18,7 +18,7 @@ export function trueSize(T,{blocks,layouts,flats}){
   return {i,x0:q.x,x1:q.x+q.w,s:q.s,e:q.x+q.entry,kx:1/q.units[0],kz:1/q.units[1]}
  })
  const active=list.length>0
- const DEPTH=11.5,REACH=10.75,EDGE=.02,HALF=19,LOW=.1,HIGH=3.27
+ const DEPTH=11.5,REACH=10.75,EDGE=.02,NEAR=.15,MARGIN=.02,SLACK=.05,HALF=19,LOW=.1,HIGH=3.27
  // The building's own floor stays under the rooms; its ceiling is replaced.
  const FLOOR=.005,LID=3.065
  const reach=Math.max(0,...list.map(f=>(DEPTH-WALL)*(f.kz-1)),...list.map(f=>(f.x1-f.x0)*Math.abs(f.kx-1)))
@@ -37,40 +37,42 @@ export function trueSize(T,{blocks,layouts,flats}){
   const dx=x-a,dz=z-b,u=dx*c-dz*s,w=dx*s+dz*c
   if(Math.abs(u)>(inverse?HALF+reach:HALF)||Math.abs(w)>(inverse?DEPTH+reach:DEPTH))return [x,z,null]
   for(const f of list){
-   if(!on(f)||w*f.s<=WALL||(inverse?u<=left(f)||u>=right(f):u<=f.x0||u>=f.x1))continue
+   if(!on(f)||w*f.s<=WALL||(inverse?u<=left(f)-SLACK||u>=right(f)+SLACK:u<=f.x0-MARGIN||u>=f.x1+MARGIN))continue
    const [U,W]=inverse?back(f,u,w):forward(f,u,w)
    return [a+U*c+W*s,b-U*s+W*c,f]
   }
   return [x,z,null]
  }
  const n=v=>{const t=Number(v).toFixed(5);return v<0?'('+t+')':t}
- const rows=inverse=>list.map(f=>{
-  const lo=inverse?left(f):f.x0,hi=inverse?right(f):f.x1
-  const kx=inverse?1/f.kx:f.kx,kz=inverse?1/f.kz:f.kz
-  return `if((mask>>${f.i}&1)==1&&l.x>${n(lo)}&&l.x<${n(hi)}&&l.y*${n(f.s)}>${n(WALL)}){k=vec2(${n(kx)},${n(kz)});return vec3(${n(f.e)}+(l.x-${n(f.e)})*k.x,${n(f.s)}*(${n(WALL)}+(abs(l.y)-${n(WALL)})*k.y),1.);}`
- }).join('\n ')
+ const local='vec2(d.x*f.z-d.y*f.w,d.x*f.w+d.y*f.z)'
  // GLSL for every built-in material (through the common chunk), the facade
  // glass and the lighting pass. Positions are in world space unless local.
  const glsl=`
 #ifndef TRUE_SIZE_MAP
 #define TRUE_SIZE_MAP
 uniform vec4 trueGate;
-vec3 trueLocal(vec2 l,int mask,out vec2 k){
+// The gated flat that owns a slot position in building coordinates, or -1.
+int trueOwner(vec2 l,int mask){
+ ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(f.x0-MARGIN)}&&l.x<${n(f.x1+MARGIN)}&&l.y*${n(f.s)}>${n(WALL)})return ${f.i};`).join('\n ')}
+ return -1;
+}
+// That flat's map, also for points just outside its slot.
+vec2 trueApply(int i,vec2 l,out vec2 k){
  k=vec2(1.);
- ${rows(false)}
- return vec3(l,0.);
+ ${list.map(f=>`if(i==${f.i}){k=vec2(${n(f.kx)},${n(f.kz)});return vec2(${n(f.e)}+(l.x-${n(f.e)})*k.x,${n(f.s)}*(${n(WALL)}+(abs(l.y)-${n(WALL)})*k.y));}`).join('\n ')}
+ return l;
 }
 vec3 slotLocal(vec2 l,int mask,out vec2 k){
  k=vec2(1.);
- ${rows(true)}
+ ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(left(f)-SLACK)}&&l.x<${n(right(f)+SLACK)}&&l.y*${n(f.s)}>${n(WALL)}){k=vec2(${n(1/f.kx)},${n(1/f.kz)});return vec3(${n(f.e)}+(l.x-${n(f.e)})*k.x,${n(f.s)}*(${n(WALL)}+(abs(l.y)-${n(WALL)})*k.y),1.);}`).join('\n ')}
  return vec3(l,0.);
 }
-// Building frame of the gated block: xy origin, zw cos and sin.
-vec4 trueFrame(){
- int b=int(trueGate.z+.5);
+// Building frame of a block: xy origin, zw cos and sin.
+vec4 trueFrame(int b){
  ${frames.map(({a,b,c,s},i)=>`if(b==${i})return vec4(${n(a)},${n(b)},${n(c)},${n(s)});`).join('\n ')}
  return vec4(0.,0.,1.,0.);
 }
+vec4 trueFrame(){return trueFrame(int(trueGate.z+.5));}
 bool trueLevel(float y){return trueGate.x>.5&&y>trueGate.y-${n(LOW)}&&y<trueGate.y+${n(HIGH)};}
 // Lighting pass: a drawn position in building coordinates, back to slot space.
 vec2 slotAt(vec2 l,float y){
@@ -78,28 +80,42 @@ vec2 slotAt(vec2 l,float y){
  if(!trueLevel(y))return l;
  return slotLocal(l,int(trueGate.x+.5),k).xy;
 }
-// World position and the world-axis scale applied there.
-// zone: 1 when the position belongs to a flat that is drawn at true size.
-vec3 toTrue(vec3 p,out vec2 scale,out float zone){
+// A world position as it is drawn, for the piece whose origin is given: a
+// piece that stands in a true-size flat moves as a whole, so nothing bends
+// where it reaches past the flat's edge or floor. Other pieces move only
+// the vertices that lie in the flat. zone: 1 when the vertex belongs to it.
+vec3 toTrue(vec3 origin,vec3 p,out vec2 scale,out float zone){
  scale=vec2(1.);zone=0.;
- if(!trueLevel(p.y))return p;
+ if(trueGate.x<.5)return p;
  vec4 f=trueFrame();
- vec2 d=p.xz-f.xy,l=vec2(d.x*f.z-d.y*f.w,d.x*f.w+d.y*f.z),k;
- if(abs(l.x)>${n(HALF)}||abs(l.y)>${n(DEPTH)})return p;
- vec3 m=trueLocal(l,int(trueGate.x+.5),k);
- scale=abs(f.w)>.5?k.yx:k;zone=m.z;
+ int mask=int(trueGate.x+.5),i=-1;
+ vec2 d=origin.xz-f.xy,l=${local},k;
+ if(trueLevel(origin.y)&&abs(l.x)<=${n(HALF)}&&abs(l.y)<=${n(DEPTH)})i=trueOwner(l,mask);
+ d=p.xz-f.xy;l=${local};
+ if(i<0&&trueLevel(p.y)&&abs(l.x)<=${n(HALF)}&&abs(l.y)<=${n(DEPTH)})i=trueOwner(l,mask);
+ if(i<0)return p;
+ vec2 m=trueApply(i,l,k);
+ scale=abs(f.w)>.5?k.yx:k;zone=1.;
  return vec3(f.x+m.x*f.z+m.y*f.w,p.y,f.y-m.x*f.w+m.y*f.z);
 }
-vec3 toTrue(vec3 p,out vec2 scale){float zone;return toTrue(p,scale,zone);}
+vec3 toTrue(vec3 p,out vec2 scale,out float zone){return toTrue(p,p,scale,zone);}
+vec3 toTrue(vec3 p,out vec2 scale){float zone;return toTrue(p,p,scale,zone);}
 vec3 toTrue(vec3 p){vec2 k;return toTrue(p,k);}
 // True when a drawn position lies inside the rooms of a true-size flat.
 bool trueInside(vec3 p){
  if(trueGate.x<.5||p.y<trueGate.y+${n(FLOOR)}||p.y>trueGate.y+${n(LID)})return false;
  vec4 f=trueFrame();
- vec2 d=p.xz-f.xy,l=vec2(d.x*f.z-d.y*f.w,d.x*f.w+d.y*f.z);
+ vec2 d=p.xz-f.xy,l=${local};
  int mask=int(trueGate.x+.5);
- ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(left(f)+EDGE)}&&l.x<${n(right(f)-EDGE)}&&l.y*${n(f.s)}>${n(WALL+EDGE)}&&abs(l.y)<${n(WALL+(REACH-WALL)*f.kz)})return true;`).join('\n ')}
+ ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(left(f)+EDGE)}&&l.x<${n(right(f)-EDGE)}&&l.y*${n(f.s)}>${n(WALL+NEAR)}&&abs(l.y)<${n(WALL+(REACH-WALL)*f.kz)})return true;`).join('\n ')}
  return false;
+}
+// True inside the building (w of the gate, from 1) that a deep flat runs into.
+bool trueHidden(vec3 p){
+ if(trueGate.w<.5||p.y<.05)return false;
+ vec4 f=trueFrame(int(trueGate.w-.5));
+ vec2 d=p.xz-f.xy,l=${local};
+ return abs(l.x)<19.2&&abs(l.y)<10.9;
 }
 #endif
 `
@@ -107,13 +123,21 @@ bool trueInside(vec3 p){
   const C=T.ShaderChunk
   // xyz: where the vertex would be drawn without the map, w: 1 when it
   // belongs to a true-size flat (or to a shader that never moves vertices).
-  const varying='\n#ifndef TRUE_SIZE_VARYING\n#define TRUE_SIZE_VARYING\nvarying vec4 vTrue;\n#endif\n'
+  const varying='\n#ifndef TRUE_SIZE_VARYING\n#define TRUE_SIZE_VARYING\nvarying vec4 vTrue;\nvec3 trueWorld;\n#endif\n'
   C.common=glsl+varying+C.common
   // A true-size flat is wider and deeper than its slot, so the building's
   // own shell, the core and the neighbours would stand inside its rooms.
   // Whatever is not part of the flat is not drawn there.
   C.clipping_planes_pars_fragment=glsl+varying+C.clipping_planes_pars_fragment
-  C.clipping_planes_fragment='if ( vTrue.w < 0.001 && trueInside( vTrue.xyz ) ) discard;\n'+C.clipping_planes_fragment
+  // A building in the way of a deep flat is left out of the picture but
+  // still drawn into the sun's shadow map, so the daylight stays as it was.
+  C.clipping_planes_fragment=`if ( vTrue.w < 0.001 && trueGate.x > 0.5 ) {
+	if ( trueInside( vTrue.xyz ) ) discard;
+	#ifndef DEPTH_PACKING
+	if ( trueHidden( vTrue.xyz ) ) discard;
+	#endif
+}
+`+C.clipping_planes_fragment
   C.clipping_planes_vertex='#ifndef TRUE_SIZE_WRITTEN\n\tvTrue = vec4( 0.0, 0.0, 0.0, 1.0 );\n#endif\n'+C.clipping_planes_vertex
   // Squeezed furniture keeps its slot-space normals; restore them with the
   // inverse scale so curved pieces shade as the shapes that are drawn.
@@ -122,7 +146,12 @@ bool trueInside(vec3 p){
 #define TRUE_SIZE_WRITTEN
 vec2 trueScale;
 vTrue.xyz = mvPosition.xyz;
+#ifdef USE_INSTANCING
+mvPosition.xyz = toTrue( ( modelMatrix * instanceMatrix[ 3 ] ).xyz, mvPosition.xyz, trueScale, vTrue.w );
+#else
 mvPosition.xyz = toTrue( mvPosition.xyz, trueScale, vTrue.w );
+#endif
+trueWorld = mvPosition.xyz;
 mvPosition = viewMatrix * mvPosition;
 #if ! defined( FLAT_SHADED ) && ( defined( STANDARD ) || defined( PHONG ) || defined( LAMBERT ) || defined( TOON ) || defined( MATCAP ) )
 if ( trueScale != vec2( 1.0 ) ) {
@@ -132,7 +161,12 @@ if ( trueScale != vec2( 1.0 ) ) {
 }
 #endif`)
   C.worldpos_vertex=C.worldpos_vertex.replace('worldPosition = modelMatrix * worldPosition;',
-   'worldPosition = modelMatrix * worldPosition;\n\tworldPosition.xyz = toTrue( worldPosition.xyz );')
+   `worldPosition = modelMatrix * worldPosition;
+	#ifdef TRUE_SIZE_WRITTEN
+	worldPosition.xyz = trueWorld;
+	#else
+	worldPosition.xyz = toTrue( worldPosition.xyz );
+	#endif`)
   for(const shader of Object.values(T.ShaderLib))shader.uniforms.trueGate=uniform
   // Bounds are in slot space. Grow any sphere that can reach a moved zone.
   const hit=T.Frustum.prototype.intersectsSphere,sphere=new T.Sphere()
@@ -181,11 +215,12 @@ if ( trueScale != vec2( 1.0 ) ) {
   flat:i=>list.find(f=>f.i===i),
   drawn:i=>(gate.x>>i&1)===1,
   // Select the flats to draw at true size. True when the selection changed.
-  update(block,level,mask){
+  // hidden: a building left out of the picture, or -1.
+  update(block,level,mask,hidden=-1){
    if(!active)return false
-   if(!mask){block=gate.z;level=gate.y}
-   if(gate.x===mask&&gate.y===level&&gate.z===block)return false
-   gate.x=mask;gate.y=level;gate.z=block
+   if(!mask){block=gate.z;level=gate.y;hidden=-1}
+   if(gate.x===mask&&gate.y===level&&gate.z===block&&gate.w===hidden+1)return false
+   gate.x=mask;gate.y=level;gate.z=block;gate.w=hidden+1
    return true
   },
   // Ceilings of the flats now drawn at true size, as slot-space boxes
