@@ -5387,15 +5387,15 @@ const garage=new T.Group(),basement=[]
  // floor. The pilot flat drives them from its registered luminaires. In the
  // other flats they follow the current room's bedside, pendant, picture
  // and ceiling lamps, so those cast real light as they do in the pilot.
- const lampSlots=store.gpu?Array.from({length:7},(_,i)=>{
+ // ?lamps=off restores the earlier behaviour (pilot only), for comparison.
+ const lampsOff=new URLSearchParams(globalThis.location?.search||'').get('lamps')==='off'
+ const lampSlots=store.gpu&&!lampsOff?Array.from({length:7},(_,i)=>{
   const p=new T.PointLight(0xffd6a4,0,3,1.9)
   p.name='fixture '+i;p.visible=false
   roots[0].add(p);real.follow(p)
   return p
  }):[]
  const roomLamps=new Map(),lampRig={key:'',fade:0,list:[]}
- // ?lamps=off keeps the fixtures dark outside the pilot, for comparison.
- const lampsOff=new URLSearchParams(globalThis.location?.search||'').get('lamps')==='off'
  function registerLamps(key,meshes){
   const list=[],shades=[],m4=new T.Matrix4(),box=new T.Box3(),size=new T.Vector3()
   for(const pass of [0,1])for(const m of meshes){
@@ -5427,7 +5427,7 @@ const garage=new T.Group(),basement=[]
   if(key!==lampRig.key){
    lampRig.key=key;lampRig.fade=0
    const list=lampRig.list=[]
-   if(id&&!lampsOff){
+   if(id){
     if(furnished)list.push(...roomLamps.get(id)||[])
     const p=layouts[loc.apt]
     for(const [x,z] of p.rooms.find(r=>r.id===(loc.roomKey||'h'))?.lights||[])
@@ -5456,7 +5456,7 @@ const garage=new T.Group(),basement=[]
  function prepareLighting(){
   return store.share('A-2-1',async()=>{
    const {bindLighting}=await import('./lighting.js?v=trace23p7g')
-   pilot=await bindLighting({store,root:roots[0],base:fix.children[0],decor:decor.children[0],mats,settings:lighting,slots:lampSlots,
+   pilot=await bindLighting({store,root:roots[0],base:fix.children[0],decor:decor.children[0],mats,settings:lighting,slots:lampSlots.length?lampSlots:null,
     changed(){doorRevision++;roomVersion++;renderer.shadowMap.needsUpdate=true}})
    roots[0].traverse(o=>{if(o.isPointLight)real.follow(o)})
   })
