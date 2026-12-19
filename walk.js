@@ -7242,6 +7242,9 @@ function finishFrame(dt){
 }
 
  let probeWeather=-1,previousMode
+ // ?perf=msaa2,mirror2,... switches single costs off, to measure them.
+ const perf=new Set((new URLSearchParams(globalThis.location?.search||'').get('perf')||'').split(','))
+ let perfFrame=0
  paint=dt=>{let {width:w,height:h}=view
  if(lampDepth.value&&fittings.value<1)fittings.value=min(1,fittings.value+dt*2.4)
  if(flux.value&&angular.value<1)angular.value=min(1,angular.value+dt*2.15)
@@ -7251,11 +7254,13 @@ function finishFrame(dt){
  const eco=uniforms.lowCost.value=lowQuality()
  // Reduce multisample storage under sustained load. Keep manual High and
  // Ultra at four samples and retain the full desktop temporal resolve.
- const count=eco?0:min(sampleLimit,fullQuality()?4:autoScale<=.7?0:mobile||cfg.quality==='balanced'||autoScale<1?2:4)
+ let count=eco?0:min(sampleLimit,fullQuality()?4:autoScale<=.7?0:mobile||cfg.quality==='balanced'||autoScale<1?2:4)
+ if(perf.has('msaa2'))count=min(count,2)
+ if(perf.has('msaa0'))count=0
  if(rt.samples!==count){rt.dispose();rt.samples=count}
  if(composed.width!==w||composed.height!==h){composed.setSize(w,h);historyReady=false}
  if(fountain)fountain.water.material.uniforms.inexpensive.value=eco
- const shafts=(fullQuality()||adaptiveHigh(w,h))&&!parked
+ const shafts=(fullQuality()||adaptiveHigh(w,h))&&!parked&&!perf.has('noshafts')
  wingBatches()
  elevations?.update(roots[focus],floorIndex)
  solarRig?.update()
@@ -7298,10 +7303,10 @@ function finishFrame(dt){
  // misses oblique views of the corridor and causes highlights to switch on yaw.
  const here=focus<0?null:local(camera.position.x,camera.position.z,focus)
  const nearHall=here&&(abs(here[0])<3.3||abs(here[1])<1.55)
- const needFloor=parked||(floorIndex>0&&(fullQuality()||adaptiveHigh(w,h)))||(climate===3&&floorIndex===0)||(airInfo.entry>0&&(
-  !here||nearHall||seesMarble(0,0,18.53,1.36,floor)||seesMarble(0,5.35,3.04,4.15,floor)))
+ const needFloor=!perf.has('nomirror')&&(parked||(floorIndex>0&&(fullQuality()||adaptiveHigh(w,h)))||(climate===3&&floorIndex===0)||(airInfo.entry>0&&(
+  !here||nearHall||seesMarble(0,0,18.53,1.36,floor)||seesMarble(0,5.35,3.04,4.15,floor))))
  uniforms.wetVisible.value=needFloor?1:0
- if(needFloor)floorView.capture(floor)
+ if(needFloor&&!(perf.has('mirror2')&&perfFrame++%2))floorView.capture(floor)
  if(seesPool)poolView.capture(.4875)
  }
  // Full-screen passes overwrite their destination. SMAA explicitly clears
@@ -7310,7 +7315,7 @@ function finishFrame(dt){
  renderer.autoClear=false
  try{
  if(finish){
-  uniforms.pic.value=finish.shade(eco,lighting.active)
+  uniforms.pic.value=finish.shade(eco||perf.has('lowfx'),lighting.active)
   if(shafts&&solarRig)uniforms.pic.value=solarRig.shafts(finish.ping,rt.depthTexture,airInfo.entry)
  }
  // Contact reflections read the last resolved frame and its view.
