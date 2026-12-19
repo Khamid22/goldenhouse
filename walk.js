@@ -1,4 +1,4 @@
-import {collection} from './collection.js?v=trace23h'
+import {collection} from './collection.js?v=trace23i'
 import * as T from './vendor/three.module.min.js'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
@@ -6320,7 +6320,7 @@ function cameraPose(dt,support){
   const fetchCell=(await import('./lighting-cells.js')).lightingCells(store,effects)
   cells=typeof DecompressionStream==='function'&&renderer.capabilities.maxTextureSize>=2496&&renderer.capabilities.maxTextures>=14?(i,pilot)=>fetchCell(i,pilot).catch(err=>{console.warn(err);return legacyField()}):legacyField
  }
- const uniforms={...effects,lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
+ const uniforms={...effects,traceMap:{value:null},traceMatrix:{value:new T.Matrix4()},traceOn:{value:0},lacquer:{value:0},lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
  const shader=new T.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,
  vertexShader:'varying vec2 coord;void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}',
  fragmentShader:`uniform sampler2D pic,depthImg;
@@ -6446,6 +6446,56 @@ function cameraPose(dt,support){
   return slopes;
  }
  float distanceAt(vec2 p){float v=texture2D(depthImg,p).r;return 26.52/(340.-v*339.922);}
+ // Short reflected rays for contact reflections. March this frame's depth
+ // and read radiance from the previous resolved frame, which already holds
+ // the baked light and its own reflections. Planar and probe reflections
+ // remain the fallback for every ray that leaves the screen or misses.
+ uniform sampler2D traceMap;
+ uniform mat4 traceMatrix;
+ uniform float traceOn,lacquer;
+ vec3 toScreen(vec3 point){
+  vec3 v=(point-cam[3].xyz)*mat3(cam);
+  return vec3(.5+v.xy/max(.0001,-v.z)*(pixel*fovScale)-pixel*sampleShift,-v.z);
+ }
+ vec4 traceSurface(vec3 point,vec3 r,float reach,float cone){
+  if(traceOn<.5)return vec4(0.);
+  float before=.006,hit=-1.;
+  for(int i=1;i<=18;i++){
+   float t=reach*pow(float(i)/18.,1.7);
+   vec3 s=toScreen(point+r*t);
+   if(s.z<.09||any(lessThan(s.xy,vec2(.002)))||any(greaterThan(s.xy,vec2(.998))))break;
+   float behind=s.z-distanceAt(s.xy);
+   if(behind>.003){
+    if(behind<.05+.22*t)hit=t;
+    break;
+   }
+   before=t;
+  }
+  if(hit<0.)return vec4(0.);
+  for(int i=0;i<4;i++){
+   float mid=.5*(before+hit);
+   vec3 s=toScreen(point+r*mid);
+   if(s.z-distanceAt(s.xy)>.003)hit=mid;else before=mid;
+  }
+  vec3 at=point+r*hit;
+  vec4 h=traceMatrix*vec4(at,1.);
+  if(h.w<=0.)return vec4(0.);
+  vec2 uv=h.xy/h.w*.5+.5;
+  if(any(lessThan(uv,vec2(.004)))||any(greaterThan(uv,vec2(.996))))return vec4(0.);
+  // Reject history that shows another surface at this point.
+  float seen=toScreen(at).z;
+  float past=texture2D(traceMap,uv).a;
+  float stored=26.52/(340.-(1.-past*past)*339.922);
+  if(abs(stored-seen)>.06+.04*seen)return vec4(0.);
+  // A rough surface widens the lobe with the length of the path.
+  vec2 spread=cone*hit/max(.2,seen)*fovScale*pixel;
+  vec3 c=texture2D(traceMap,uv).rgb*.4;
+  c+=(texture2D(traceMap,uv+spread*vec2(.92,.31)).rgb+texture2D(traceMap,uv+spread*vec2(-.31,.92)).rgb
+   +texture2D(traceMap,uv-spread*vec2(.92,.31)).rgb+texture2D(traceMap,uv-spread*vec2(-.31,.92)).rgb)*.15;
+  vec2 border=min(uv,1.-uv);
+  float fade=smoothstep(.004,.05,min(border.x,border.y))*(1.-smoothstep(.55,1.,hit/reach));
+  return vec4(min(c,vec3(2.6)),fade);
+ }
  void main(){
  vec4 visible=texture2D(pic,coord);
  vec3 color=visible.rgb;
@@ -6642,9 +6692,18 @@ function cameraPose(dt,support){
  if(satinOak){
   vec2 uv=projectSurface(wetProject,origin+dir*((floorLevel-origin.y)/min(-.0001,dir.y)));
   float grain=.5+.5*sin(238.*dot(localPos,vec2(.707,.707))+.21*sin(8.*localPos.x));
-  float blur=2.46+.73*smoothstep(1.,6.,distanceEye)+.18*grain;
+  float blur=2.46-.95*lacquer+.73*smoothstep(1.,6.,distanceEye)+.18*grain;
   vec3 reflected=textureLod(wetMirror,uv,blur).rgb;
-  color=mix(color,min(reflected,vec3(1.64)),coverage*(.075+.35*pow(1.-clamp(abs(dir.y),0.,1.),3.))*(1.-smoothstep(5.,10.,distanceEye)));
+  color=mix(color,min(reflected,vec3(1.64)),coverage*(.075+.035*lacquer+(.35+.13*lacquer)*pow(1.-clamp(abs(dir.y),0.,1.),3.))*(1.-smoothstep(5.,10.,distanceEye)));
+ }
+ // Worktops, tables and sills: hard level surfaces above the floor mark
+ // their sheen in the coverage channel and reflect what stands on them
+ // and the wall behind.
+ float raised=world.y-floorLevel;
+ if(traceOn>.5&&coverage>.001&&entry>0.&&floorLevel>2.&&surf.y>.985&&raised>.2&&raised<1.45&&distanceEye<6.5&&abs(localPos.x)>3.04){
+  vec4 top=traceSurface(world,reflect(dir,vec3(0.,1.,0.)),.95,.045);
+  float glance=pow(1.-clamp(abs(dir.y),0.,1.),3.);
+  color=mix(color,top.rgb,top.a*coverage*(.085+.5*glance)*(1.-smoothstep(4.5,6.5,distanceEye)));
  }
  float horizonLight=pow(1.-clamp(abs(dir.y),0.,1.),3.);
  if(polished){
@@ -6857,7 +6916,7 @@ finalPass.add(new T.Mesh(new T.PlaneGeometry(2,2),lensMaterial))
 // Temporal resolve is optional. Keep freshly revealed edges and moving leaves
 // within the range of the current neighbourhood, reject disoccluded pixels.
 const taaPass=new T.Scene()
-let previousRT,currentRT,sequence=0,taa=false,continuous=false
+let previousRT,currentRT,sequence=0,taa=false,continuous=false,traceValid=false
 const subpixel=new T.Vector2()
 const temporal={
  colorBuffer:{value:composed.texture},depthImg:uniforms.depthImg,pixel:uniforms.pixel,
@@ -6891,6 +6950,7 @@ const temporalMaterial=new T.ShaderMaterial({depthWrite:false,depthTest:false,un
  }`})
 taaPass.add(new T.Mesh(new T.PlaneGeometry(2,2),temporalMaterial))
 const fullQuality=()=>cfg.quality==='high'||cfg.quality==='ultra'
+const classicLook=new URLSearchParams(globalThis.location?.search||'').get('look')==='classic'
 const adaptiveHigh=(w,h)=>cfg.quality==='auto'&&!constrained&&!mobile&&autoScale===1&&w*h<=2400000
 function prepareImage(w,h){
  const adaptive=adaptiveHigh(w,h)
@@ -6902,7 +6962,7 @@ function prepareImage(w,h){
   }
   if(currentRT.width!==w||currentRT.height!==h){
    for(let t of [currentRT,previousRT])t.setSize(w,h)
-   continuous=false
+   continuous=traceValid=false
   }
   const n=sequence++%4
   subpixel.set([-.125,.375,-.375,.125][n],[.375,.125,-.125,-.375][n])
@@ -6911,7 +6971,7 @@ function prepareImage(w,h){
   if(furnished&&diningRooms.has(activeRoom))subpixel.set(.235,.235)
  }else{
   if(previousRT){previousRT.dispose();currentRT.dispose();previousRT=currentRT=null}
-  subpixel.set(0,0);continuous=false
+  subpixel.set(0,0);continuous=traceValid=false
  }
  uniforms.sampleShift.value.copy(subpixel)
  camera.projectionMatrix.elements[8]=subpixel.x*2/w
@@ -6924,7 +6984,7 @@ function resolveImage(){
  temporal.weight.value=historyReady&&continuous&&rig.settled?(fullQuality()?.674:.52):0
  renderer.setRenderTarget(currentRT);renderer.render(taaPass,ortho)
  optics.source.value=currentRT.texture
- continuous=true
+ continuous=traceValid=true
  const swap=previousRT;previousRT=currentRT;currentRT=swap
 }
 
@@ -7016,6 +7076,11 @@ function finishFrame(dt){
   uniforms.pic.value=finish.shade(eco,lighting.active)
   if(shafts&&solarRig)uniforms.pic.value=solarRig.shafts(finish.ping,rt.depthTexture,airInfo.entry)
  }
+ // Contact reflections read the last resolved frame and its view.
+ const traced=taa&&traceValid&&!!previousRT&&!eco&&classicLook===false
+ uniforms.traceOn.value=traced?1:0
+ uniforms.lacquer.value=classicLook?0:1
+ if(traced){uniforms.traceMap.value=previousRT.texture;uniforms.traceMatrix.value.copy(previous)}
  renderer.setRenderTarget(composed);renderer.render(pass,ortho)
  // Translucent streams test the current depth buffer but are neither reflected
  // nor composited as a patch of water at the back of the basin.
