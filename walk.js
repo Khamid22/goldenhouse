@@ -176,11 +176,11 @@ function surface(id){
 }
 export async function create({blocks,layouts,spots,captions=[],arrival}){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(65,1,.078,340),canvas3=document.createElement('canvas'),gl=canvas3.getContext('webgl2',{powerPreference:'high-performance'}),renderer=gl?new T.WebGLRenderer({canvas:canvas3,context:gl}):await (await import('./soft.js?v=13')).software()
- // Flats are drawn at their real plan size while you are in them (see
- // truesize.js). ?true=off restores the squeezed rooms, ?true=2,6 limits it.
+ // Flats can be drawn at their real plan size while you are in them (see
+ // truesize.js). Off for now: ?true=all turns it on, ?true=2,6 for some.
  const real=(()=>{
   const pick=typeof location==='undefined'?null:new URLSearchParams(location.search).get('true')
-  const all=layouts.map((q,i)=>i),chosen=pick?pick.split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1):all
+  const all=layouts.map((q,i)=>i),chosen=pick==='all'?all:pick?pick.split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1):[]
   return trueSize(T,{blocks,layouts,flats:new Set(renderer.isWebGLRenderer&&typeof location!=='undefined'?chosen:[])})
  })()
  // Browser and offline builds share a single module graph. A headless
