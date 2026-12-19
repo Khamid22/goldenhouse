@@ -3592,7 +3592,7 @@ publicRealm()
  // note panels, built-in wardrobes and hall consoles.
  function entranceControls(){
    const [a,,c]=rooms[0].bounds
-   const [side,depth]=[[-1,1.96],[1,9.625],[1,3.751],[-1,4.506],[-1,2.139],[-1,10.766],[-1,1.655],[-1,5.18]][i]
+   const [side,depth]=[[-1,1.96],[1,9.625],[-1,3.52],[1,3.6],[-1,2.139],[-1,10.766],[-1,1.655],[-1,5.18]][i]
    const wallX=side>0?a:c
    const X=u=>wallX+side*(.061+u)
    const plate=(u,y,v,th,H,L,tint,m='plain')=>part('dinePanel',X(u),y,depth+v,th,H,L,tint,m)
