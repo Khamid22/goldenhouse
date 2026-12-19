@@ -1,0 +1,19 @@
+#traces{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+#bar #measure[aria-pressed=true]{background:#a02d26;color:#fff;border-color:#fdada2}
+#survey{position:absolute;top:132px;left:24px;width:254px;max-height:calc(100% - 222px);padding:16px;border-radius:18px;color:white;box-shadow:0 6px 30px #0002;overflow:auto;pointer-events:auto;scrollbar-width:thin;overscroll-behavior:contain}
+#hud #survey{background:#14221dea}#survey h3{margin:0 0 8px;font:600 17px/1.15 Arial}
+#survey summary{cursor:pointer;list-style:none;font-size:13px;color:#e8dfcb}
+#survey summary::-webkit-details-marker{display:none}
+#survey summary strong{font-size:16px;color:#fff;margin-left:5px}
+#survey summary:after{float:right;content:'＋'}
+#survey details[open] summary:after{content:'−'}
+#roomPlot{width:100%;height:auto;margin:8px 0}
+#footprints{font-size:13px}
+#survey #footprints button{display:flex;gap:8px;width:100%;padding:8px 2px;justify-content:flex-start;text-align:left;border:0;border-top:1px solid #ffffff24;border-radius:0;color:white;height:auto;background:none;font-size:13px;line-height:1.2}
+#survey #footprints button:hover,#survey #footprints button[aria-pressed=true]{background:#ffffff1c}
+#footprints b{background:#b43229;border-radius:50%;width:19px;height:19px;line-height:19px;text-align:center;font-size:11px}
+#footprints em{font-style:normal;margin-left:auto;white-space:nowrap;font-size:12px}
+#footprints small,#survey p{display:block;font-size:11px;color:#eee7d4;line-height:1.32;margin:3px 0 0}
+#survey p{margin-top:10px;color:#cccfc7}
+@media(max-width:760px),(max-height:550px){#survey{left:12px;top:112px;max-height:calc(100% - 208px);padding:12px;width:208px}#survey h3{font-size:14px}#bar #measure span{display:none}#bar #measure{min-width:38px}#survey summary strong{font-size:14px}}
+@media(max-width:420px){#bar #measure{position:absolute;bottom:50px;right:0}#bar #measure span{display:inline}}

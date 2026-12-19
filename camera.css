@@ -1,0 +1,45 @@
+#cameraPanel,#camScrim{position:fixed;pointer-events:auto;z-index:7}
+#cameraPanel[hidden],#camScrim{display:none}
+.camShow #camScrim{display:block;inset:0;background:linear-gradient(90deg,transparent,#09100d21)}
+#cameraPanel{right:max(18px,env(safe-area-inset-right));top:50%;transform:translateY(-50%);display:flex;flex-direction:column;max-height:calc(100dvh - 32px);width:min(376px,calc(100vw - 28px));padding:19px 21px 16px;color:#fffef8;background:rgba(22,30,27,.95);backdrop-filter:blur(22px);border-radius:22px;border:1px solid #ffffff31;box-shadow:0 14px 58px #080d1042;font-size:14px}
+#cameraPanel button{font-size:14px;font-weight:500;height:37px;padding:0 12px;outline-offset:2px}
+.camHead,.camFoot,.camQuality{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.camHead h2{margin:0;font:normal 29px Georgia,serif;letter-spacing:-.03em}
+#cameraPanel #camClose{width:34px;height:34px;padding:0;background:#ffffff16}
+#camClose svg{width:18px;stroke:currentColor;stroke-width:1.6;fill:none}
+.profiles{display:flex;padding:4px;border-radius:13px;background:#0004;margin:15px 0 6px;gap:2px}
+#cameraPanel .profiles button{flex:1;padding:0 7px;height:34px;border-radius:10px;font-size:13px;color:#cbd1cd}
+#cameraPanel .profiles [aria-pressed=true],#cameraPanel #camDone{background:#faf6eb;color:#1c2c25}
+.camScroll{overflow:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#ffffff40 transparent;padding:0 7px 0 3px;margin:0 -6px 0 -3px;min-height:0}
+.camScroll h3{font:600 11px Arial;letter-spacing:.1em;text-transform:uppercase;color:#d9bd84;margin:16px 0 12px}
+.camScroll h3:not(:first-child){border-top:1px solid #ffffff24;padding-top:15px;margin-top:6px}
+.camControl{display:grid;grid-template-columns:1fr auto;align-items:center;gap:0 7px;margin-bottom:4px;cursor:pointer}
+.camControl output{color:#ebe3ce;font-variant-numeric:tabular-nums;font-size:13px}
+#cameraPanel input{all:unset;grid-column:1/-1;appearance:none;display:block;height:23px;cursor:pointer;touch-action:pan-y}
+#cameraPanel input::-webkit-slider-runnable-track{height:3px;border-radius:4px;background:linear-gradient(to right,#e3c587 var(--fill),#ffffff35 var(--fill))}
+#cameraPanel input::-webkit-slider-thumb{appearance:none;width:13px;height:13px;border-radius:50%;background:#fff9ea;margin-top:-5px;box-shadow:0 1px 3px #0005}
+#cameraPanel input::-moz-range-track{height:3px;background:linear-gradient(to right,#e3c587 var(--fill),#ffffff35 var(--fill))}
+#cameraPanel input::-moz-range-thumb{border:none;background:#fff9ea}
+#cameraPanel :focus-visible{outline:2px solid #f8cf7b}
+.camControl:has(input:disabled){opacity:.48}
+.camQuality{margin:6px 0 0}
+#cam-quality{appearance:auto;color:white;background:#35413c;border:1px solid #ffffff42;border-radius:9px;padding:7px 9px;min-width:126px;font:inherit}
+#camNote{font:12px/1.4 Arial;color:#bdc7bf;margin:10px 0}
+.camFoot{border-top:1px solid #ffffff24;padding-top:13px}
+#cameraPanel #camDone{min-width:110px}
+#cameraPanel #camReset{padding-left:1px;color:#dfdcd0}
+.camShow #hud{visibility:hidden}
+@media(max-width:610px){#cameraPanel{right:14px;max-height:calc(100dvh - 24px);padding:14px 16px}.camControl{margin-bottom:8px}#cameraPanel input{height:27px}#hud header .row{flex-shrink:0}#loc{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}}
+@media(max-height:510px){#cameraPanel{padding:9px 16px}.camHead h2{font-size:22px}.profiles{margin:5px 0}.camFoot{padding-top:6px}}
+#liftTransit{position:fixed;inset:0;display:grid;place-items:center;background:#18211f;color:#eee9db;pointer-events:none;opacity:0;z-index:8;font-size:1.15rem;transition:opacity .21s ease}
+body.riding #liftTransit{opacity:1;pointer-events:auto}
+@media(prefers-reduced-motion:reduce){#liftTransit{transition:none}}
+
+#skies button:nth-child(5){background:linear-gradient(155deg,#89acc1,#b48e70)}
+#skies button:nth-child(6){background:linear-gradient(155deg,#334766,#141e32)}
+@media(min-height:615px) and (max-height:759px) and (min-width:650px){
+#cameraPanel{padding:12px 18px;max-height:calc(100dvh - 18px)}
+#cameraPanel input{height:19px}.camControl{margin-bottom:2px}.profiles{margin:7px 0 3px}.camScroll h3,.camScroll h3:not(:first-child){margin:7px 0;padding-top:5px}.camFoot{padding-top:6px}
+}
+#cameraPanel .camScroll{scrollbar-gutter:stable}
+@media(max-width:360px){#cameraPanel .profiles button{padding:0 3px;font-size:12px}}
