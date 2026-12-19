@@ -508,7 +508,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  else if(id==='glow')maps[id]=canvas(128,128,c=>{let g=c.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'#ffe2af8a');g.addColorStop(.2,'#ffdaa347');g.addColorStop(.5,'#ffca8021');g.addColorStop(1,'#ffb46a00');c.fillStyle=g;c.fillRect(0,0,128,128)})
  else if(id==='ao')maps[id]=canvas(128,128,c=>{let g=c.createRadialGradient(64,64,0,64,64,64);g.addColorStop(0,'#21180495');g.addColorStop(.55,'#25190145');g.addColorStop(1,'#25190100');c.fillStyle=g;c.fillRect(0,0,128,128)})
  else if(['bitumen','parquet','concrete'].includes(id))maps[id]=texture(id==='parquet'?'oak':'stone')
- else if(!['plain','light','water','porcelain','brass','chrome'].includes(id))maps[id]=texture(id)
+ else if(!['plain','inlay','light','water','porcelain','brass','chrome'].includes(id))maps[id]=texture(id)
  if(id==='pave')maps[id]=scanned('pave')
  if(id==='bark')maps[id]=scanned('trunk')
  if((id==='wood'||id==='oak')&&maps[id]){
@@ -522,6 +522,26 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  }
  const config={map:maps[id]||null,side:leaf?T.DoubleSide:T.FrontSide,alphaTest:leaf?.43:0}
  let mat=['glow','light','ao','glass','glass2','cafe','storefront','shopglass','skyline'].includes(id)?new T.MeshBasicMaterial(config):new T.MeshLambertMaterial(config)
+ if(id==='inlay'&&renderer.isWebGLRenderer&&steadyLines){
+  // Brass lines and joints set in the stone floor. Down a long corridor they
+  // are a fraction of a pixel across and would flicker between metal and
+  // stone, like a light flashing along the wall. Where a line is thinner
+  // than a pixel it takes the stone's tone in proportion.
+  mat.onBeforeCompile=program=>{
+   program.vertexShader='varying vec2 inlayAcross;\n'+program.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    inlayAcross=vec2(0.,1.);
+    #ifdef USE_INSTANCING
+    {
+     float wide=length(instanceMatrix[0].xyz),deep=length(instanceMatrix[2].xyz);
+     inlayAcross=wide<deep?vec2(position.x*wide,wide):vec2(position.z*deep,deep);
+    }
+    #endif`)
+   program.fragmentShader='varying vec2 inlayAcross;\n'+program.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+    float inlaySeen=clamp(inlayAcross.y/max(1e-6,fwidth(inlayAcross.x)),0.,1.);
+    diffuseColor.rgb=mix(vec3(.63,.645,.66),diffuseColor.rgb,inlaySeen);`)
+  }
+  mat.customProgramCacheKey=()=>'inlay-steady'
+ }
  if(renderer.isWebGLRenderer&&['glass','glass2','shopglass','storefront','cafe'].includes(id))glazing(mat,id)
  if(renderer.isWebGLRenderer&&id==='bark'){
   mat=new T.MeshStandardMaterial({...config,color:0xb9babd,roughness:.87,normalScale:new T.Vector2(.69,.69)})
@@ -536,7 +556,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
   // A lit strip narrower than a pixel lands on different samples from one
   // frame to the next: it sparkles, and so do its bloom and its reflection
   // in the floor. Draw every lit piece at least 1.4 pixels across and dim it
-  // by as much as it grew, so the light it gives stays the same.
+  // by as much as it grew, so the light it gives stays about the same.
   mat.onBeforeCompile=program=>{
    program.uniforms.thinLine=thinLine
    program.vertexShader='uniform float thinLine;\nvarying float thinFade;\n'+program.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
@@ -548,9 +568,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
      float least=thinLine*depth/projectionMatrix[1][1];
      vec3 grow=clamp(least/max(size,vec3(1e-5)),vec3(1.),vec3(6.));
      transformed*=grow;
-     // A strip is seen across its second smallest side, a far bulb across two.
-     float a=min(grow.x,min(grow.y,grow.z)),c=max(grow.x,max(grow.y,grow.z)),b=grow.x+grow.y+grow.z-a-c;
-     thinFade=1./(a*b);
+     thinFade=1./max(grow.x,max(grow.y,grow.z));
     }
     #endif`)
    program.fragmentShader='varying float thinFade;\n'+program.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=thinFade;')
@@ -3144,12 +3162,12 @@ publicRealm()
  box(0,-.106,3.6775,37,.212,11.955,white,'marble')
  if(ground)box(0,.0019,5.18,2.926,.004,5.852,white,'ghMarquetry')
  for(let s of [-1,1]){
- box(s*1.5,.002,5.219,.044,.004,8.102,0xa08967)
- box(s*1.56,.002,5.219,.012,.004,8.102,0x97846c)
- box(0,.002,s*1.094,36.76,.004,.04,0xb0976a)
- box(0,.002,s*1.158,36.76,.004,.016,0x897960)
- for(let i=0;i<14;i++)box((3.2+i*1.09)*s,.002,0,.009,.003,2.144,0xccc5b9)
- if(ground)box(0,.002,5.18+s*2.96,2.952,.004,.042,0x97846c)
+ box(s*1.5,.002,5.219,.044,.004,8.102,0xa08967,'inlay')
+ box(s*1.56,.002,5.219,.012,.004,8.102,0x97846c,'inlay')
+ box(0,.002,s*1.094,36.76,.004,.04,0xb0976a,'inlay')
+ box(0,.002,s*1.158,36.76,.004,.016,0x897960,'inlay')
+ for(let i=0;i<14;i++)box((3.2+i*1.09)*s,.002,0,.009,.003,2.144,0xccc5b9,'inlay')
+ if(ground)box(0,.002,5.18+s*2.96,2.952,.004,.042,0x97846c,'inlay')
  box(0,2.988,s*1.019,36.6,.032,.082,0xd3c3ad)
  box(0,2.97,s*1.019,36.6,.008,.029,0xffedce,'light')
  box(s*2.42,2.989,5.17,.112,.045,8.19,0xe1d6c4)
