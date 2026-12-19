@@ -1,6 +1,6 @@
 import {collection} from './collection.js?v=trace23i'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=3'
+import {trueSize,WALL} from './truesize.js?v=4'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -178,10 +178,14 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(65,1,.078,340),canvas3=document.createElement('canvas'),gl=canvas3.getContext('webgl2',{powerPreference:'high-performance'}),renderer=gl?new T.WebGLRenderer({canvas:canvas3,context:gl}):await (await import('./soft.js?v=13')).software()
  // Flats are drawn at their real plan size while you are in them (see
  // truesize.js). ?true=off restores the squeezed rooms, ?true=2,6 limits it.
+ // ?doors=hall hangs the entrance door of flats 2, 3, 4, 6 and 8 at the
+ // hall end of their passage, as on the selling plans; ?doors=landing keeps
+ // every door on the landing.
+ const hallDoors=typeof location!=='undefined'&&new URLSearchParams(location.search).get('doors')==='hall'
  const real=(()=>{
   const pick=typeof location==='undefined'?null:new URLSearchParams(location.search).get('true')
   const all=layouts.map((q,i)=>i),chosen=!pick||pick==='all'?all:pick.split(',').map(Number).filter(n=>n>=1&&n<=8).map(n=>n-1)
-  return trueSize(T,{blocks,layouts,flats:new Set(renderer.isWebGLRenderer&&typeof location!=='undefined'?chosen:[])})
+  return trueSize(T,{blocks,layouts,trees:hallDoors,flats:new Set(renderer.isWebGLRenderer&&typeof location!=='undefined'?chosen:[])})
  })()
  // Browser and offline builds share a single module graph. A headless
  // reader may also open a local dist/ build with an in-memory entry module.
@@ -5063,8 +5067,26 @@ let trueLid
  }
  parent=fix.children[top-1];landingGuard(-1.14);flush(false)
  parent=levelSigns
+ // Where each flat's entrance door hangs. On the selling plans the door of
+ // flats 2, 3, 4, 6 and 8 opens straight into the hall, so the passage that
+ // leads there from the landing is shared and the leaf stands at its far
+ // end. Sizes are given in slot space: divided by the units they are real.
+ function entranceDoor(p,i){
+  const [ux,uz]=p.units,[a,,c]=p.rooms[0].bounds,x=p.x+p.entry
+  if(!hallDoors||!(p.threshold>1.35))return {x,z:p.s*1.34,turn:0,sx:1,sz:1,dx:1.09,dz:0,ux:1,uz:1,deep:false,inPassage:()=>false}
+  if(i===7){
+   // Flat 8 is entered sideways, through the wall of its passage.
+   const clear=(1.079-.043)*p.calibration[1]-.012,depth=1.34+(4.523-1.34)*p.scale[1]
+   return {x:p.x+a,z:p.s*depth,turn:p.s*PI/2,sx:clear/1.043*uz,sz:ux,dx:0,dz:-p.s*(clear+.05)*uz,ux,uz,deep:true,side:true,
+    inPassage:(u,w)=>u-p.x<a+.06&&w*p.s<p.threshold+.06}
+  }
+  const clear=(1.155-.043)*p.calibration[0]-.012,way=c-p.entry>=p.entry-a?1:-1
+  return {x,z:p.s*p.threshold,turn:0,sx:clear/1.043*ux,sz:uz,dx:way*(clear+.05)*ux,dz:0,ux,uz,deep:true,side:false,
+   inPassage:(u,w)=>w*p.s<p.threshold+.06}
+ }
  for(let [i,p] of layouts.entries()){
- let x=p.x+p.entry,z=p.s*1.34
+ const hang=entranceDoor(p,i)
+ let x=hang.x,z=hang.z
  let door=new T.Group();parent=door
  box(0,1.134,0,1.043,2.216,.078,0x654a38)
  // Deep, continuous grain, narrow shadow reveals and brass detailing on both faces.
@@ -5093,7 +5115,8 @@ let trueLid
  }
  box(-.385,1.007,s*.079,.003,.016,.003,metal)
  }
- flush(false);door.position.set(x,0,z);levelSigns.add(door);doorList.push({door,x,z})
+ flush(false);door.position.set(x,0,z);door.rotation.y=hang.turn;door.scale.set(hang.sx,1,hang.sz);door.userData.open=0
+ levelSigns.add(door);doorList.push({door,...hang})
  }
  // Swap only the first residential copy, preserving every shared instance buffer.
  const classic=[...fix.children[0].children,...decor.children[0].children].filter(m=>m.userData.classic)
@@ -5865,17 +5888,30 @@ function trueFlats(){
  let mask=0,inside=-1
  if(focus>=0&&floorIndex>=1&&!parked){
   const [u,w]=local(pos.x,pos.z,focus)
-  // One flat at a time on each side of the landing: true-size neighbours
-  // are wider than their slots and would stand in each other's rooms.
+  // Every passage that opens onto the landing is drawn at its real length
+  // from wherever it can be seen, so nothing changes size in view. Flats
+  // whose door is on the landing join within a few steps of that door.
+  // True-size neighbours 3 and 4 are wider than their slots and would
+  // stand in each other's rooms: only the nearer of the two is drawn so.
   const near=[-1,-1],reach=[3.3,3.3]
+  let pair=-1,gap=1e9
   for(const [i,q] of layouts.entries()){
    if(!real.flat(i))continue
    if(q.s*w>1.34&&u>=q.x&&u<q.x+q.w)inside=i
    const d=hypot(u-q.x-q.entry,w-q.s*1.34),side=q.s>0?0:1
-   if(d<reach[side]){reach[side]=d;near[side]=i}
+   if(!doorList[i].deep){if(d<reach[side]){reach[side]=d;near[side]=i}}
+   else if(i===2||i===3){if(d<gap){gap=d;pair=i}}
+   else mask|=1<<i
   }
-  if(inside>=0)mask=1<<inside
-  else for(const i of near)if(i>=0)mask|=1<<i
+  if(pair>=0)mask|=1<<pair
+  for(const i of near)if(i>=0)mask|=1<<i
+  if(inside>=0){
+   // The flat you are in comes first: its neighbour shares a wall with it.
+   mask&=~(1<<(inside^1))
+   if(inside===2||inside===3)mask&=~12
+   mask|=1<<inside
+   if(!doorList[inside].inPassage(u,w))for(const i of near)if(i>=0&&i!==inside)mask&=~(1<<i)
+  }
  }
  // A deep flat can reach past a neighbouring building. Leave that building
  // out of the picture from its rooms, rather than have a window face the
@@ -5885,7 +5921,7 @@ function trueFlats(){
   renderer.shadowMap.needsUpdate=true;roomVersion++
   // The building's ceiling follows the slots. Give each true-size flat its own.
   if(!trueLid){
-   trueLid=new T.InstancedMesh(new T.BoxGeometry(1,1,1),mats.plain,2)
+   trueLid=new T.InstancedMesh(new T.BoxGeometry(1,1,1),mats.plain,8)
    trueLid.frustumCulled=false;trueLid.receiveShadow=trueLid.castShadow=true;scene.add(trueLid)
   }
   const lids=real.ceilings(),block=max(focus,0),turn=new T.Quaternion().setFromAxisAngle(new T.Vector3(0,1,0),blocks[block][2])
@@ -6261,6 +6297,8 @@ function cameraPose(dt,support){
   const i=layouts.findIndex(p=>z*p.s>0&&x>p.x+.09&&x<p.x+p.w-.09)
   if(i<0)return null
   const p=layouts[i],flat=real.flat(i)
+  // The shared passage to a flat's door is open to the landing.
+  if(doorList[i].inPassage(x,z))return null
   // Sight lines are tested at true size: map this unit's portals and boxes.
   const tx=v=>flat?flat.e+(v-flat.e)*flat.kx:v,tz=v=>flat&&v>WALL?WALL+(v-WALL)*flat.kz:v
   const grown=box=>flat?box.expandByPoint(new T.Vector3(tx(box.min.x),box.min.y,tz(box.min.z))).expandByPoint(new T.Vector3(tx(box.max.x),box.max.y,tz(box.max.z))):box
@@ -6327,8 +6365,9 @@ function cameraPose(dt,support){
    }
   })
   const basin=pool.getBoundingBox(new T.Box3()).applyMatrix4(space)
-  const center=p.x+p.entry
-  const door=new T.Box3(new T.Vector3(center-.72,height-.08,1.16),new T.Vector3(center+.72,height+2.51,1.57)).applyMatrix4(toWorld)
+  const center=p.x+p.entry,hung=doorList[i]
+  const door=(hung.deep?new T.Box3().setFromCenterAndSize(new T.Vector3(tx(hung.x),height+1.215,tz(abs(hung.z))),
+   new T.Vector3(hung.side?.6:1.6,2.59,hung.side?1.6:.6)):new T.Box3(new T.Vector3(center-.72,height-.08,1.16),new T.Vector3(center+.72,height+2.51,1.57))).applyMatrix4(toWorld)
   return roomCache={streetActive,version:roomVersion,p,height,focus,furnished,home,away,interior,outside,windows,basin,door,walls,crowns,tx,tz}
  }
  function clipRoom(eye,origin=eye.position){
@@ -6342,7 +6381,7 @@ function cameraPose(dt,support){
   const slot=eye===camera
   const x=slot?tx(slotX):slotX,depth=slot?tz(p.s*slotZ):p.s*slotZ,d=tz(9.35)-depth,glass=tz(9.29)
   clipFrustum.setFromProjectionMatrix(clipMatrix.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse))
-  if(abs(entry.door.position.x-entry.x)>.001&&clipFrustum.intersectsBox(roomView.door)){if(eye===camera)roomView.seesBasin=true;return}
+  if(entry.door.userData.open>.001&&clipFrustum.intersectsBox(roomView.door)){if(eye===camera)roomView.seesBasin=true;return}
   for(const w of windows){
    w.active=clipFrustum.intersectsBox(w.world)
    w.l=(w.box.min.x-x)/d;w.r=(w.box.max.x-x)/d
@@ -7016,7 +7055,7 @@ function cameraPose(dt,support){
     roots[0].updateMatrixWorld(true)
     solarRig.syncFixtures()
    }
-  },suite&&home?.drapes&&home.sashEdge,doorList[loc.apt].door.position.x,roomVersion+readyRooms.size,then,suite)
+  },suite&&home?.drapes&&home.sashEdge,doorList[loc.apt].door.userData.open,roomVersion+readyRooms.size,then,suite)
  }
  if(roomProbes)store.coat=roomProbes.coat
  // Composite jets before the lens to keep refraction, reflections and spray registered.
@@ -7314,13 +7353,35 @@ function finishFrame(dt){
   loc.roomKey,loc.apt===0&&special()?(home.windowOpening||0)*(loc.roomKey==='l'?1:.28):0)
  if(focus>=0&&floorIndex){
  let [X,Z]=local(pos.x,pos.z,focus)
- for(let {x,z,door} of doorList){
-  const d=hypot(X-x,Z-z),delta=x+1.09*clamp((2.4-d)/1.3,0,1)-door.position.x
-  // Play once per pass, with hysteresis when standing in the doorway.
-  if(d<2.18&&!door.userData.audible){door.userData.audible=true;sound?.entrance?.(true,true)}
-  if(d>2.36&&door.userData.audible){door.userData.audible=false;if(d<2.8)sound?.entrance?.(false,true)}
-  if(abs(delta)<.00035)continue
-  door.position.x+=delta*min(dt*14,1);doorRevision++
+ // Steps since the last frame, to tell walking up to a door from standing
+ // near one. A jump from the map is not a step.
+ const [lastX,lastZ,lastSpot]=doorList.last||[X,Z,''],spot=focus+'/'+floorIndex
+ const stepX=X-lastX,stepZ=Z-lastZ,jumped=lastSpot!==spot||hypot(stepX,stepZ)>1.5
+ doorList.last=[X,Z,spot]
+ for(let {x,z,door,dx,dz,ux,uz,deep} of doorList){
+  const d=hypot((X-x)/ux,(Z-z)/uz),state=door.userData
+  let target
+  if(deep){
+   // A door at the end of a passage stays shut until someone walks up to
+   // it, and shuts again behind them: from the hall it is a closed front
+   // door, not a view down the passage.
+   const pace=d>.01&&dt>0?((x-X)*stepX/(ux*ux)+(z-Z)*stepZ/(uz*uz))/(d*dt):0,was=state.want||0
+   if(d<.5)state.want=1
+   else if(d>1.9||jumped)state.want=0
+   else if(pace>.25)state.want=1
+   else if(pace<-.25&&d>.75)state.want=0
+   target=state.want||0
+   if(target!==was&&(target||d<2.8))sound?.entrance?.(!!target,true)
+  }else{
+   target=clamp((2.4-d)/1.3,0,1)
+   // Play once per pass, with hysteresis when standing in the doorway.
+   if(d<2.18&&!state.audible){state.audible=true;sound?.entrance?.(true,true)}
+   if(d>2.36&&state.audible){state.audible=false;if(d<2.8)sound?.entrance?.(false,true)}
+  }
+  const delta=target-state.open
+  if(abs(delta)<.00032)continue
+  const open=state.open+=delta*min(dt*(deep?9:14),1)
+  door.position.set(x+dx*open,0,z+dz*open);doorRevision++
  }
  }
  approachEntrances(dt)

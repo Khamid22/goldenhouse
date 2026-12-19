@@ -12,7 +12,7 @@
 // wall, so the landing and the door itself never move.
 export const WALL=1.402
 
-export function trueSize(T,{blocks,layouts,flats}){
+export function trueSize(T,{blocks,layouts,flats,trees=true}){
  const list=[...flats].sort().map(i=>{
   const q=layouts[i]
   return {i,x0:q.x,x1:q.x+q.w,s:q.s,e:q.x+q.entry,kx:1/q.units[0],kz:1/q.units[1]}
@@ -138,7 +138,18 @@ bool trueHidden(vec3 p){
 	#endif
 }
 `+C.clipping_planes_fragment
-  C.clipping_planes_vertex='#ifndef TRUE_SIZE_WRITTEN\n\tvTrue = vec4( 0.0, 0.0, 0.0, 1.0 );\n#endif\n'+C.clipping_planes_vertex
+  // Courtyard trees (indirect instancing) are never part of a flat. Their
+  // leaves replace the projection chunk for the wind, so the drawn position
+  // is taken back from view space; where a true-size room reaches their
+  // crown, the crown is not drawn inside it.
+  C.clipping_planes_vertex=`#ifndef TRUE_SIZE_WRITTEN
+	#if defined( USE_INSTANCING_INDIRECT ) && ${trees?1:0}
+	vTrue = vec4( ( mvPosition.xyz - viewMatrix[ 3 ].xyz ) * mat3( viewMatrix ), 0.0 );
+	#else
+	vTrue = vec4( 0.0, 0.0, 0.0, 1.0 );
+	#endif
+#endif
+`+C.clipping_planes_vertex
   // Squeezed furniture keeps its slot-space normals; restore them with the
   // inverse scale so curved pieces shade as the shapes that are drawn.
   C.project_vertex=C.project_vertex.replace('mvPosition = modelViewMatrix * mvPosition;',
@@ -146,7 +157,10 @@ bool trueHidden(vec3 p){
 #define TRUE_SIZE_WRITTEN
 vec2 trueScale;
 vTrue.xyz = mvPosition.xyz;
-#ifdef USE_INSTANCING
+#if defined( USE_INSTANCING_INDIRECT ) && ${trees?1:0}
+trueScale = vec2( 1.0 );
+vTrue.w = 0.0;
+#elif defined( USE_INSTANCING )
 mvPosition.xyz = toTrue( ( modelMatrix * instanceMatrix[ 3 ] ).xyz, mvPosition.xyz, trueScale, vTrue.w );
 #else
 mvPosition.xyz = toTrue( mvPosition.xyz, trueScale, vTrue.w );
