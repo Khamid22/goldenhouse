@@ -5,13 +5,13 @@ const palette={
  bayLeaf:[0x49653b],clayPot:[0xb76e4e],inkBook:[0x404d58],linenBook:[0xe8d5b7],lemon:[0xf3c139],peach:[0xd9803d],bread:[0xc98b48],oat:[0xefd196],
  ebony:[0x624938],rush:[0xc49962,'linen'],
  creamWool:[0xf4efe6,'linen'],softOak:[0xe2cab0,'ash'],blackOak:[0x897d72,'walnut'],ashGrey:[0xaeb2ae,'linen'],
- damask:[0xfff7ed,'damask'],thorHob:[0xffffff,'thorHob'],oven:[0xffffff,'oven'],
+ damask:[0xfff7ed,'damask'],thorHob:[0x1d1e20],oven:[0x2b2c2e],phArmLegs:[0xffffff,'phArmLegs'],phArmSeat:[0xffffff,'phArmSeat'],
  ivoryAsh:[0xfff4e6,'ash'],moss:[0x42594f,'linen'],ochre:[0xae704a,'linen'],indigo:[0x34485c,'linen'],
  walnutDark:[0xab8c74,'walnut'],oyster:[0xe8dfc9],oxide:[0x915840],lagoon:[0x375b59],graphite:[0x545357],biscuit:[0xe0bb93,'linen'],wine:[0x874d47,'linen'],ink:[0x445769,'linen'],oliva:[0x6a7757,'linen'],
  hobTrim:[0xdbd7cd],bronze:[0x746658],nickel:[0xdbd7cd],smoke:[0x262729],glass:[0x24282b],silk:[0xded6c7],case:[0x9a8165,'ash'],
- kOak:[0xfff0da,'kOak'],scandiOak:[0xe6ccb0,'scandi'],scandiFrame:[0x907e6d,'scandi'],
- miele:[0xffffff,'miele'],hob:[0xf2f2f2,'hob'],lightstrip:[0xffedbe],
- saddle:[0xe1c3ae,'leather'],rialtoWood:[0xfce6ce,'rialto'],boardOak:[0xe8d6c5,'board'],nyjoOak:[0xfff7e6,'nyjo'],
+ kOak:[0xfff0da,'kOak'],scandiOak:[0xe6ccb0,'kOak'],scandiFrame:[0x907e6d,'walnut'],
+ miele:[0x2b2c2e],hob:[0x1c1d1f],lightstrip:[0xffedbe],
+ saddle:[0xe1c3ae,'leather'],rialtoWood:[0xfce6ce,'walnut'],boardOak:[0xe8d6c5,'ash'],nyjoOak:[0xfff7e6,'kOak'],
  sage:[0x919c8c],taupe:[0xb0a193],citrus:[0xe6b448],leaf:[0x748552],
  velvet:[0xb28f77,'linen'],brass:[0xc6a97d],marble:[0xfff9ed,'marble'],leather:[0xcfaa88],ash:[0xf2e4ce,'ash'],lacquer:[0xdad3c4],
  denim:[0x758c9e,'linen'],shell:[0xe4d2b7,'linen'],fern:[0x859278,'linen'],saffron:[0xd8a14e,'linen'],clay:[0xc58569,'linen'],
@@ -312,7 +312,7 @@ export async function collection(store,key,pivot=null,hinges=null){
   })
  }
  const models=await Promise.all(rows.map(([name])=>store.share('object-'+name,async()=>
-  unpack(await store.bytes('furniture/'+name+'.bin'+(store.headless?'':'?v=sunprint20')),store.gpu))))
+  unpack(await store.bytes('furniture/'+name+'.bin'+(store.headless?'':'?v=cc0set1')),store.gpu))))
  for(const [i,[name,x,z,d,w,h,l,y]] of rows.entries()){
   const {groups,size}=models[i]
   const transform=new T.Matrix4().makeRotationY((1-d)*Math.PI/2)
