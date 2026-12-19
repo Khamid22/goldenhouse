@@ -229,13 +229,24 @@ function unpack(buffer,gpu){
 }
 // Flat 1's cloth-simulated bedding, fitted to the catalogue beds of the other
 // flats. `fit` takes the pilot bed (metres in flat 1) to the bed model's own
-// frame: width scale about the bed axis, then the lift and the slide to the
-// headboard. The bed keeps its frame, mattress and fitted sheet.
+// frame: width scale about the bed axis, lift, where the pillows' backs
+// rest, and length scale. A bed keeps its frame, and its own mattress
+// unless `mattress` brings the pilot one.
 const draped={
- '4-b':{bed:'fjord',drop:['quilt','throw','rust','flax','shell'],fit:[1.077,-.035,-2.398],
-  tint:{Laurel_throw:0x6c7a62,Linen_A:0xc9bfa6,Linen_B:0x8c987f}}
+ '4-b':{bed:'fjord',drop:['quilt','throw','rust','flax','shell'],fit:[1.077,-.035,-.87,1],
+  tint:{Laurel_throw:0x6c7a62,Linen_A:0xc9bfa6,Linen_B:0x8c987f}},
+ '6-b':{bed:'willow',drop:['quilt','throw','rust','flax','fern','biscuit'],fit:[1.119,-.03,-.93,1],
+  tint:{Laurel_throw:0xa9735c,Linen_A:0xcfc3ab,Linen_B:0xc08f79}},
+ '7-b':{bed:'garden',drop:['quilt','throw','rust','flax','shell','fern'],fit:[1.161,-.03,-.96,1],
+  tint:{Laurel_throw:0xb48f4f,Linen_A:0xcabfa5,Linen_B:0x8c987f}},
+ '2-b':{bed:'gaudi',drop:['quilt','throw','rust','flax','shell'],fit:[1.3,-.02,-.93,1],
+  tint:{Laurel_throw:0x62768a,Linen_A:0xcdc2aa,Linen_B:0x8a9aa8}},
+ '1-b':{bed:'stanley',drop:['quilt','throw','rust','percale'],mattress:true,fit:[1.063,-.01,-1,1.1],
+  tint:{Laurel_throw:0x5f7388,Linen_A:0xcdc2aa,Linen_B:0xc9a05c}},
+ '5-b':{bed:'opera',drop:['quilt','throw','rust','percale'],mattress:true,fit:[1.09,-.01,-.9,1],
+  tint:{Laurel_throw:0x62768a,Linen_A:0xcdc2aa,Linen_B:0xb98672}}
 }
-const drapedPieces=['Cotton_sateen','Laurel_throw','Oxford_A','Oxford_B','Linen_A','Linen_B']
+const drapedPieces=['Cotton_sateen','Laurel_throw','Oxford_A','Oxford_B','Linen_A','Linen_B','Muslin_mattress']
 function bedding(store){
  return store.share('draped-bedding',async()=>{
   const [{items},set,linen,rough,folds]=await Promise.all([store.manifest('A-2-1-b'),store.model('suite-b-cloth'),
@@ -422,9 +433,9 @@ export async function collection(store,key,pivot=null,hinges=null){
    batch.get(geo).transforms.push(pose)
   }
  }
- const cloths=drapes.length?bedding(store).then(pieces=>drapes.flatMap(([{fit:[sx,dy,dz],tint},pose])=>{
-  const seat=pose.clone().multiply(new T.Matrix4().makeScale(sx,1,1).setPosition(-4.4105*sx,dy,dz))
-  return pieces.map(({name,geometry,surface})=>{
+ const cloths=drapes.length?bedding(store).then(pieces=>drapes.flatMap(([{fit:[sx,dy,back,sz],tint,mattress},pose])=>{
+  const seat=pose.clone().multiply(new T.Matrix4().makeScale(sx,1,sz).setPosition(-4.4105*sx,dy,back-1.528*sz))
+  return pieces.filter(p=>mattress||p.name!=='Muslin_mattress').map(({name,geometry,surface})=>{
    const mesh=new T.InstancedMesh(geometry,surface(tint?.[name]),1)
    mesh.name='draped '+name
    mesh.setMatrixAt(0,seat);mesh.setColorAt(0,new T.Color(0xffffff))
