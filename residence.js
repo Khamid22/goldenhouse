@@ -113,7 +113,7 @@ export async function residence({renderer,assets,mats,canvas,markEmitter,lamps,c
    }
    markEmitter?.(m)
    const output=m.emissive||m.color
-   emitters.push({output,lamp,tint:output.clone()})
+   emitters.push({output,lamp,tint:output.clone(),shade:!!m.emissive})
    return m
   }
   if(kind==='cloth'||kind==='linen'){
@@ -405,9 +405,11 @@ export async function residence({renderer,assets,mats,canvas,markEmitter,lamps,c
    for(let i=0;i<5;i++){velocity+=((goal-press)*265-velocity*13)*dt/5;press+=velocity*dt/5}
    if(Math.abs(groups.bedding.node.position.y+press)>.0001){groups.bedding.node.position.y=-press;dirty=true}
   }
-  for(const {output,lamp,tint} of emitters){
+  for(const {output,lamp,tint,shade} of emitters){
    const fixture=lighting.fixtures?.find(f=>f.id===lamp)
-   output.copy(tint).multiplyScalar(here&&fixture?lighting.practical*fixture.level:1)
+   // A shade whose lamp is off by day keeps only a trace of transmitted daylight.
+   const lit=shade&&fixture&&!fixture.fixed&&!(lighting.lampsOn??1)?.3:1
+   output.copy(tint).multiplyScalar(here&&fixture?lighting.practical*fixture.level*lit:lit)
   }
   if(windowLight){
    const daylight=here?([1,.63,.78,.56,.71,.035][climate]??1)*(lighting.daylight??1):0

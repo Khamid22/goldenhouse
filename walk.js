@@ -4818,6 +4818,7 @@ let trueLid
    if(store.gpu)registerLamps(key,meshes)
    for(const m of meshes){
    if(suiteRoom(key))m.userData.room=key
+   if(store.gpu&&m.material===mats.glow)m.material=roomGlow()
     if(store.gpu&&m.geometry===geo.box&&!m.userData.classic&&
       [mats.wood,mats.linen,mats.brass,mats.suiteOak,mats.plain,mats.porcelain,mats.chrome].includes(m.material)){
      m.geometry=geo.eased
@@ -5419,6 +5420,27 @@ const garage=new T.Group(),basement=[]
   return p
  }):[]
  const roomLamps=new Map(),lampRig={key:'',fade:0,list:[]}
+ // Table, floor, pendant and picture lamps are lit at golden hour and at
+ // night only. Ceiling spots stay on: halls and bathrooms have no windows.
+ const lampsOn={value:0}
+ let roomGlowMaterial=null
+ function roomGlow(){
+  if(roomGlowMaterial)return roomGlowMaterial
+  const source=mats.glow,m=roomGlowMaterial=source.clone()
+  m.customProgramCacheKey=()=>source.customProgramCacheKey()+'-room'
+  m.onBeforeCompile=function(shader,context){
+   source.onBeforeCompile.call(this,shader,context)
+   shader.uniforms.lampsOn=lampsOn
+   // The soft spill of a lamp below the ceiling follows the lamp.
+   shader.vertexShader='uniform float lampsOn;varying float spill;\n'+shader.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    spill=1.;
+    #ifdef USE_INSTANCING
+     if(mod((modelMatrix*instanceMatrix*vec4(0.,0.,0.,1.)).y+.04,3.25)<2.6)spill=lampsOn;
+    #endif`)
+   shader.fragmentShader='varying float spill;\n'+shader.fragmentShader.replace('#include <color_fragment>','#include <color_fragment>\ndiffuseColor.rgb*=spill;')
+  }
+  return m
+ }
  function registerLamps(key,meshes){
   const list=[],shades=[],m4=new T.Matrix4(),box=new T.Box3(),size=new T.Vector3()
   for(const pass of [0,1])for(const m of meshes){
@@ -5470,7 +5492,7 @@ const garage=new T.Group(),basement=[]
   }
   if(lampRig.fade<1||lampRig.climate!==climate){
    lampRig.fade=min(1,lampRig.fade+dt*2.6);lampRig.climate=climate
-   const room=loc.roomKey||'h',gain=lampRig.fade*(climate===5?1.66:room==='b'||room==='t'||room==='s'?1.37:room==='l'||room==='c'?.75:1)
+   const room=loc.roomKey||'h',gain=lampsOn.value*lampRig.fade*(climate===5?1.66:room==='b'||room==='t'||room==='s'?1.37:room==='l'||room==='c'?.75:1)
    for(const [i,lamp] of lampRig.list.entries())lampSlots[i].intensity=lamp.watts*gain
   }
  }
@@ -5478,7 +5500,7 @@ const garage=new T.Group(),basement=[]
  function insidePilot(loc){return store.gpu&&focus===0&&floorIndex===1&&loc.apt===0}
  function prepareLighting(){
   return store.share('A-2-1',async()=>{
-   const {bindLighting}=await import('./lighting.js?v=trace23p7g')
+   const {bindLighting}=await import('./lighting.js?v=trace23w')
    pilot=await bindLighting({store,root:roots[0],base:fix.children[0],decor:decor.children[0],mats,settings:lighting,slots:lampSlots.length?lampSlots:null,
     changed(){doorRevision++;roomVersion++;renderer.shadowMap.needsUpdate=true}})
    roots[0].traverse(o=>{if(o.isPointLight)real.follow(o)})
@@ -5507,7 +5529,7 @@ const garage=new T.Group(),basement=[]
   })
  }
  function ensureHome(){
-  if(!homeTask)homeTask=Promise.all([import('./residence.js?v=trace23p7'),store.manifest('suite')]).then(([{residence},catalog])=>
+  if(!homeTask)homeTask=Promise.all([import('./residence.js?v=trace23w'),store.manifest('suite')]).then(([{residence},catalog])=>
    residence({renderer,assets,mats,canvas,markEmitter,lamps,coatRoom:roomProbes?.coat,root:roots[0],camera,say,action:act,store,catalog,
     changed(load){if(!load)hinges++;doorRevision++;renderer.shadowMap.needsUpdate=true}})
   ).then(room=>{
@@ -6508,7 +6530,7 @@ function cameraPose(dt,support){
   const fetchCell=(await import('./lighting-cells.js')).lightingCells(store,effects)
   cells=typeof DecompressionStream==='function'&&renderer.capabilities.maxTextureSize>=2496&&renderer.capabilities.maxTextures>=14?(i,pilot)=>fetchCell(i,pilot).catch(err=>{console.warn(err);return legacyField()}):legacyField
  }
- const uniforms={...effects,trueGate:real.uniform,traceMap:{value:null},traceMatrix:{value:new T.Matrix4()},traceOn:{value:0},lacquer:{value:0},lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
+ const uniforms={...effects,lampsOn,trueGate:real.uniform,traceMap:{value:null},traceMatrix:{value:new T.Matrix4()},traceOn:{value:0},lacquer:{value:0},lowCost:{value:false},sampleShift:{value:new T.Vector2()},cam:{value:camera.matrixWorld},section:{value:new T.Vector4()},pic:{value:rt.texture},depthImg:{value:rt.depthTexture},pixel:{value:new T.Vector2()},fovScale:{value:1}}
  const shader=new T.ShaderMaterial({uniforms,depthTest:false,depthWrite:false,
  vertexShader:'varying vec2 coord;void main(){coord=uv;gl_Position=vec4(position.xy,0.,1.);}',
  fragmentShader:`uniform sampler2D pic,depthImg;
@@ -6555,7 +6577,7 @@ function cameraPose(dt,support){
   float h=clamp(y/.12-.5,0.,25.999);
   return mix(volumeSlice(uv,floor(h)),volumeSlice(uv,floor(h)+1.),fract(h));
  }
- uniform float hasFurniture,wetVisible,curtain;
+ uniform float hasFurniture,wetVisible,curtain,lampsOn;
  // Lamps are in floor coordinates. The packed texture has four indices per
  // cell. Each index selects an actual recessed light and its polar depth map.
  uniform sampler2D lampPlan,lampDepth;
@@ -6796,8 +6818,8 @@ function cameraPose(dt,support){
   float touch=props.r*(1.-smoothstep(.08,.34,floorY));
   float falloff=(1.-.21*li.b)*(1.-.23*atFloor*props.r)*(1.-.47*touch);
   vec3 indirect=vec3(.675,.659,.629)+vec3(.694,.772,.878)*li.r*(weatherMode>4.5?.22:1.)+lamps*vec3(.661,.488,.302);
-  float strip=props.g*exp(-6.4*(floorY-1.25)*(floorY-1.25));
-  float bedside=props.b*exp(-2.8*(floorY-1.03)*(floorY-1.03));
+  float strip=lampsOn*props.g*exp(-6.4*(floorY-1.25)*(floorY-1.25));
+  float bedside=lampsOn*props.b*exp(-2.8*(floorY-1.03)*(floorY-1.03));
   float cove=li.b*max(0.,1.-abs(floorY-3.)*2.56);
   indirect+=vec3(.53,.32,.14)*(strip+.66*bedside+.72*cove);
   indirect+=vec3(.133,.048,.006)*li.r;
@@ -7015,6 +7037,12 @@ function cameraPose(dt,support){
  // continuously over the existing entrance transition. The warm fixtures
  // share one response across weather, with their own highlight headroom.
  float emitter=clamp(visible.a-1.,0.,1.);
+ // By day a lamp below the ceiling is switched off: its shade and bulb
+ // keep their colour without the glow.
+ if(emitter>0.&&lampsOn<.5&&world.y>3.21&&abs(localPos.x)>3.02&&abs(localPos.x)<18.53&&
+    abs(localPos.y)>1.34&&abs(localPos.y)<9.59&&mod(world.y+.04,3.25)<2.6){
+  color*=mix(1.,.66,emitter);emitter=0.;
+ }
  color=max(vec3(0.),color);
  float luma=dot(color,vec3(.2126,.7152,.0722));
  color=mix(vec3(luma),color,.91);
@@ -7215,6 +7243,9 @@ function finishFrame(dt){
 }
 
  let probeWeather=-1,previousMode
+ // ?perf=msaa2,mirror2,... switches single costs off, to measure them.
+ const perf=new Set((new URLSearchParams(globalThis.location?.search||'').get('perf')||'').split(','))
+ let perfFrame=0
  paint=dt=>{let {width:w,height:h}=view
  if(lampDepth.value&&fittings.value<1)fittings.value=min(1,fittings.value+dt*2.4)
  if(flux.value&&angular.value<1)angular.value=min(1,angular.value+dt*2.15)
@@ -7224,11 +7255,13 @@ function finishFrame(dt){
  const eco=uniforms.lowCost.value=lowQuality()
  // Reduce multisample storage under sustained load. Keep manual High and
  // Ultra at four samples and retain the full desktop temporal resolve.
- const count=eco?0:min(sampleLimit,fullQuality()?4:autoScale<=.7?0:mobile||cfg.quality==='balanced'||autoScale<1?2:4)
+ let count=eco?0:min(sampleLimit,fullQuality()?4:autoScale<=.7?0:mobile||cfg.quality==='balanced'||autoScale<1?2:4)
+ if(perf.has('msaa2'))count=min(count,2)
+ if(perf.has('msaa0'))count=0
  if(rt.samples!==count){rt.dispose();rt.samples=count}
  if(composed.width!==w||composed.height!==h){composed.setSize(w,h);historyReady=false}
  if(fountain)fountain.water.material.uniforms.inexpensive.value=eco
- const shafts=(fullQuality()||adaptiveHigh(w,h))&&!parked
+ const shafts=(fullQuality()||adaptiveHigh(w,h))&&!parked&&!perf.has('noshafts')
  wingBatches()
  elevations?.update(roots[focus],floorIndex)
  solarRig?.update()
@@ -7271,10 +7304,10 @@ function finishFrame(dt){
  // misses oblique views of the corridor and causes highlights to switch on yaw.
  const here=focus<0?null:local(camera.position.x,camera.position.z,focus)
  const nearHall=here&&(abs(here[0])<3.3||abs(here[1])<1.55)
- const needFloor=parked||(floorIndex>0&&(fullQuality()||adaptiveHigh(w,h)))||(climate===3&&floorIndex===0)||(airInfo.entry>0&&(
-  !here||nearHall||seesMarble(0,0,18.53,1.36,floor)||seesMarble(0,5.35,3.04,4.15,floor)))
+ const needFloor=!perf.has('nomirror')&&(parked||(floorIndex>0&&(fullQuality()||adaptiveHigh(w,h)))||(climate===3&&floorIndex===0)||(airInfo.entry>0&&(
+  !here||nearHall||seesMarble(0,0,18.53,1.36,floor)||seesMarble(0,5.35,3.04,4.15,floor))))
  uniforms.wetVisible.value=needFloor?1:0
- if(needFloor)floorView.capture(floor)
+ if(needFloor&&!(perf.has('mirror2')&&perfFrame++%2))floorView.capture(floor)
  if(seesPool)poolView.capture(.4875)
  }
  // Full-screen passes overwrite their destination. SMAA explicitly clears
@@ -7283,7 +7316,7 @@ function finishFrame(dt){
  renderer.autoClear=false
  try{
  if(finish){
-  uniforms.pic.value=finish.shade(eco,lighting.active)
+  uniforms.pic.value=finish.shade(eco||perf.has('lowfx'),lighting.active)
   if(shafts&&solarRig)uniforms.pic.value=solarRig.shafts(finish.ping,rt.depthTexture,airInfo.entry)
  }
  // Contact reflections read the last resolved frame and its view.
@@ -7398,6 +7431,7 @@ function finishFrame(dt){
   if(special()&&loc.apt===0&&!showed){showed=true;say(mobile?'Коснитесь мебели, штор или окна':'Нажмите на предмет · В режиме обзора нажмите R',3900)}
  }
  lighting.onFloor=store.gpu&&focus===0&&floorIndex===1
+ lighting.lampsOn=lampsOn.value=climate===1||climate===5?1:0
  pilot?.update(insidePilot(loc),loc,furnished,home?.dimmer||0,climate)
  flatLamps(loc,dt)
  lamps.visible=lighting.active
