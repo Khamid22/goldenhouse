@@ -184,7 +184,7 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  const hallDoors=typeof location!=='undefined'&&new URLSearchParams(location.search).get('doors')!=='landing'
  // Those flats are drawn with the hall right behind the landing door and no
  // passage at all (see truesize.js). ?passages=keep draws the passages.
- const passages=typeof location!=='undefined'&&new URLSearchParams(location.search).get('passages')!=='none'
+ const passages=typeof location!=='undefined'&&new URLSearchParams(location.search).get('passages')==='keep'
  // Lit strips and bulbs are drawn at least a pixel wide (see the 'light'
  // material). ?lines=plain restores their exact size, to compare.
  const steadyLines=typeof location==='undefined'||new URLSearchParams(location.search).get('lines')!=='plain'
