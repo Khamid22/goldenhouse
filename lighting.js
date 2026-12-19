@@ -22,7 +22,7 @@ function luminaires(){
  return list
 }
 
-export async function bindLighting({store,root,base,decor,mats,settings,changed}){
+export async function bindLighting({store,root,base,decor,mats,settings,changed,slots:given}){
  const {manifest,lightMap}=await store.lighting('A-2-1')
  const weights={value:new T.Vector4(1,0,0,0)}
  const plan=manifest.meshes.filter(r=>!r[0].startsWith('F'))
@@ -33,7 +33,8 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed}
   layout:manifest.layout,channels:manifest.channels,dimensions:[manifest.width,manifest.height],
   active:false,receivers:[],lightMapIntensity:1.48,daylight:1,practical:1,fixtures:luminaires()
  })
- const slots=Array.from({length:7},(_,i)=>{
+ // The tour owns the seven slots when it also lights the other flats' lamps.
+ const slots=given?.length===7?given:Array.from({length:7},(_,i)=>{
   const p=new T.PointLight(0xffd6a4,0,3,1.9)
   p.name='A-2-1 fixture '+i
   // Visible for the whole floor, so walking into the flat changes only
@@ -226,7 +227,7 @@ export async function bindLighting({store,root,base,decor,mats,settings,changed}
    lastCount=decor.children.length
   }
   const onFloor=active||!!params.onFloor
-  for(const p of slots)if(p.visible!==onFloor)p.visible=onFloor
+  if(!given)for(const p of slots)if(p.visible!==onFloor)p.visible=onFloor
   if(active!==params.active){
    params.active=active
    for(const {mesh,original,remainder} of groups)Object.assign(mesh,active?remainder:original)

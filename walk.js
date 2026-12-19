@@ -4811,6 +4811,7 @@ let trueLid
    const meshes=(await Promise.all([decorTask,collection(store,key)])).flat()
    meshes.push(...joinery(key),...await accessories(key,meshes))
    compressRoom(layouts[Number(key[0])],meshes)
+   if(store.gpu)registerLamps(key,meshes)
    for(const m of meshes){
    if(suiteRoom(key))m.userData.room=key
     if(store.gpu&&m.geometry===geo.box&&!m.userData.classic&&
@@ -5382,12 +5383,78 @@ const garage=new T.Group(),basement=[]
   roots[0].add(lamps)
   lamps.children.forEach(real.follow)
  }
+ // Seven warm fixture slots, always part of the light count on a residential
+ // floor. The pilot flat drives them from its registered luminaires. In the
+ // other flats they follow the current room's bedside, pendant, picture
+ // and ceiling lamps, so those cast real light as they do in the pilot.
+ const lampSlots=store.gpu?Array.from({length:7},(_,i)=>{
+  const p=new T.PointLight(0xffd6a4,0,3,1.9)
+  p.name='fixture '+i;p.visible=false
+  roots[0].add(p);real.follow(p)
+  return p
+ }):[]
+ const roomLamps=new Map(),lampRig={key:'',fade:0,list:[]}
+ function registerLamps(key,meshes){
+  const list=[],shades=[],m4=new T.Matrix4(),box=new T.Box3(),size=new T.Vector3()
+  for(const pass of [0,1])for(const m of meshes){
+   if(!m.isInstancedMesh||m.material!==(pass?mats.light:mats.lampLinen))continue
+   if(!m.geometry.boundingBox)m.geometry.computeBoundingBox()
+   for(let j=0;j<m.count;j++){
+    m.getMatrixAt(j,m4)
+    box.copy(m.geometry.boundingBox).applyMatrix4(m4)
+    const at=box.getCenter(new T.Vector3()),extent=box.getSize(size),span=max(extent.x,extent.y,extent.z)
+    if(!pass){shades.push(at);list.push({at,watts:.119,range:1.97,warm:true});continue}
+    // Skip the bulb inside a shade and standby indicators.
+    if(span<.04||shades.some(s=>s.distanceTo(at)<.3)||list.some(l=>l.at.distanceTo(at)<.6))continue
+    if(at.y>2.2&&extent.y<.05&&span>.3&&min(extent.x,extent.z)<.06)list.push({at:at.setY(at.y-.07),watts:.14,range:3.36,warm:true})
+    else if(at.y>1.9)list.push({at:at.setY(at.y-.06),watts:at.y>2.2?.236:.27,range:at.y>2.2?2.77:2.28,warm:true})
+    else if(at.y>.5)list.push({at,watts:.138,range:1.84,warm:true})
+   }
+  }
+  roomLamps.set(key,list)
+ }
+ const lampSpot=new T.Vector3()
+ function flatLamps(loc,dt){
+  if(!lampSlots.length)return
+  const level=focus>=0&&floorIndex>=1?decor.children[floorIndex-1]:null
+  const lit=!!level
+  for(const p of lampSlots)if(p.visible!==lit)p.visible=lit
+  if(!lit||insidePilot(loc)){lampRig.key='';return}
+  const id=loc.apt>=0?loc.apt+'-'+(loc.roomKey||'h'):''
+  const key=id&&focus+'/'+floorIndex+'/'+id+'/'+(furnished?roomLamps.get(id)?.length||0:-1)
+  if(key!==lampRig.key){
+   lampRig.key=key;lampRig.fade=0
+   const list=lampRig.list=[]
+   if(id){
+    if(furnished)list.push(...roomLamps.get(id)||[])
+    const p=layouts[loc.apt]
+    for(const [x,z] of p.rooms.find(r=>r.id===(loc.roomKey||'h'))?.lights||[])
+     list.push({at:new T.Vector3(p.x+x,2.903,p.s*z),watts:.26,range:3.76})
+    list.length=min(list.length,lampSlots.length)
+    level.updateWorldMatrix(true,false)
+    for(const [i,lamp] of list.entries()){
+     const light=lampSlots[i]
+     roots[0].worldToLocal(light.position.copy(lamp.at).applyMatrix4(level.matrixWorld))
+     light.color.setHex(lamp.warm?0xffb777:0xffd4a4)
+     light.distance=lamp.range
+     light.intensity=0
+     light.updateMatrixWorld(true)
+    }
+   }
+   for(let i=list.length;i<lampSlots.length;i++)lampSlots[i].intensity=0
+  }
+  if(lampRig.fade<1||lampRig.climate!==climate){
+   lampRig.fade=min(1,lampRig.fade+dt*2.6);lampRig.climate=climate
+   const room=loc.roomKey||'h',gain=lampRig.fade*(climate===5?1.66:room==='b'||room==='t'||room==='s'?1.37:room==='l'||room==='c'?.75:1)
+   for(const [i,lamp] of lampRig.list.entries())lampSlots[i].intensity=lamp.watts*gain
+  }
+ }
  let pilot=null
  function insidePilot(loc){return store.gpu&&focus===0&&floorIndex===1&&loc.apt===0}
  function prepareLighting(){
   return store.share('A-2-1',async()=>{
-   const {bindLighting}=await import('./lighting.js?v=trace23p7f')
-   pilot=await bindLighting({store,root:roots[0],base:fix.children[0],decor:decor.children[0],mats,settings:lighting,
+   const {bindLighting}=await import('./lighting.js?v=trace23p7g')
+   pilot=await bindLighting({store,root:roots[0],base:fix.children[0],decor:decor.children[0],mats,settings:lighting,slots:lampSlots,
     changed(){doorRevision++;roomVersion++;renderer.shadowMap.needsUpdate=true}})
    roots[0].traverse(o=>{if(o.isPointLight)real.follow(o)})
   })
@@ -7268,6 +7335,7 @@ function finishFrame(dt){
  }
  lighting.onFloor=store.gpu&&focus===0&&floorIndex===1
  pilot?.update(insidePilot(loc),loc,furnished,home?.dimmer||0,climate)
+ flatLamps(loc,dt)
  lamps.visible=lighting.active
  airInfo.furnished=furnished;airInfo.floor=floorIndex;airInfo.doorRevision=doorRevision;water(time);entryLighting(dt)
  const targetEV=airInfo.entry*.203+[.0,.04,.014,.01,.04,.19][climate]
