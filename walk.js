@@ -1,6 +1,6 @@
 import {collection} from './collection.js?v=trace23i'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=2'
+import {trueSize,WALL} from './truesize.js?v=3'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
