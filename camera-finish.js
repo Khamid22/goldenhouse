@@ -10,10 +10,12 @@ export async function cameraFinish(renderer,scene,camera,rt,mobile){
  const ping=new T.WebGLRenderTarget(1,1,{type,depthBuffer:false})
  ping.texture.name='Camera.Linear'
  const punchy=new URLSearchParams(globalThis.location?.search||'').get('look')!=='classic'
+ // ?perf=aohalf,aolow,aoperf,nobloom,smaalow switch single costs, to measure them.
+ const perf=new Set((new URLSearchParams(globalThis.location?.search||'').get('perf')||'').split(','))
  const ao=new N8AOPostPass(scene,camera,2,2)
- ao.setQualityMode(mobile?'Performance':'Medium')
+ ao.setQualityMode(mobile||perf.has('aoperf')?'Performance':perf.has('aolow')?'Low':'Medium')
  Object.assign(ao.configuration,{
-  halfRes:mobile&&renderer.extensions.has('EXT_color_buffer_float'),
+  halfRes:(mobile||perf.has('aohalf'))&&renderer.extensions.has('EXT_color_buffer_float'),
   gammaCorrection:false,accumulate:false,depthMips:false,
   aoRadius:punchy?.28:.246,distanceFalloff:.91,intensity:punchy?.74:.68,biasOffset:.0012
  })
@@ -113,13 +115,13 @@ export async function cameraFinish(renderer,scene,camera,rt,mobile){
    outputColor=vec4(c,1.);
   }`,{blendFunction:BlendFunction.SRC,attributes:2,uniforms:new Map([['punch',punch]])})
  const vignette=new VignetteEffect({eskil:true,offset:.37,darkness:1,blendFunction:BlendFunction.SRC})
- const film=new EffectPass(camera,bloom,tone,colour,vignette)
+ const film=perf.has('nobloom')?new EffectPass(camera,tone,colour,vignette):new EffectPass(camera,bloom,tone,colour,vignette)
  const low=new EffectPass(camera,tone,colour,vignette)
  for(const pass of [film,low]){
   pass.initialize(renderer,false,type)
   pass.fullscreenMaterial.encodeOutput=false
  }
- const smaa=new SMAAEffect({preset:SMAAPreset.HIGH})
+ const smaa=new SMAAEffect({preset:perf.has('smaalow')?SMAAPreset.LOW:SMAAPreset.HIGH})
  await new Promise(resolve=>smaa.addEventListener('load',resolve))
  const edges=new EffectPass(camera,smaa)
  edges.renderToScreen=true

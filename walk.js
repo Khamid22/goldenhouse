@@ -7091,7 +7091,7 @@ function cameraPose(dt,support){
 // A depth-reprojected shutter uses the previous pose, never the previous colour.
 // No history trails on swinging doors, or jitter while reading wall labels.
 const composed=new T.WebGLRenderTarget(1,1,{depthBuffer:false,type:hdr?T.HalfFloatType:T.UnsignedByteType})
-const finish=ctx?await (await import('./camera-finish.js?v=3')).cameraFinish(renderer,scene,camera,rt,mobile):null
+const finish=ctx?await (await import('./camera-finish.js?v=4')).cameraFinish(renderer,scene,camera,rt,mobile):null
 const finalPass=new T.Scene(),previous=new T.Matrix4(),current=new T.Matrix4(),inverse=new T.Matrix4()
 let historyReady=false
 const optics={...uniforms,source:{value:composed.texture},surface:{value:rt.texture},reproject:{value:new T.Matrix4()},
