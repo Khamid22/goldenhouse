@@ -1,6 +1,6 @@
 import {collection} from './collection.js?v=trace23v'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=6'
+import {trueSize,WALL} from './truesize.js?v=7'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -178,13 +178,10 @@ export async function create({blocks,layouts,spots,captions=[],arrival}){
  const scene=new T.Scene(),camera=new T.PerspectiveCamera(65,1,.078,340),canvas3=document.createElement('canvas'),gl=canvas3.getContext('webgl2',{powerPreference:'high-performance'}),renderer=gl?new T.WebGLRenderer({canvas:canvas3,context:gl}):await (await import('./soft.js?v=13')).software()
  // Flats are drawn at their real plan size while you are in them (see
  // truesize.js). ?true=off restores the squeezed rooms, ?true=2,6 limits it.
- // The entrance door of flats 2, 3, 4, 6 and 8 hangs at the hall end of
- // their passage, as on the selling plans. ?doors=landing puts every door
- // back on the landing.
- const hallDoors=typeof location!=='undefined'&&new URLSearchParams(location.search).get('doors')!=='landing'
- // Those flats are drawn with the hall right behind the landing door and no
- // passage at all (see truesize.js). ?passages=keep draws the passages.
+ // Every front door faces the landing, including on the software renderer.
+ // Keep the earlier shared passages available for plan comparisons only.
  const passages=typeof location!=='undefined'&&new URLSearchParams(location.search).get('passages')==='keep'
+ const hallDoors=passages&&new URLSearchParams(location.search).get('doors')!=='landing'
  // Lit strips and bulbs are drawn at least a pixel wide (see the 'light'
  // material). ?lines=plain restores their exact size, to compare.
  const steadyLines=typeof location==='undefined'||new URLSearchParams(location.search).get('lines')!=='plain'
@@ -3601,10 +3598,14 @@ publicRealm()
  }
  function apartment(unit,i){
  const p=unit.metric, [sx,sz]=unit.scale
- const n=colliders.length,nn=fixtures.length,mm=vanityDisks.length,ll=lintels.length
- const before=Object.fromEntries(Object.entries(batch).map(([k,v])=>[k,v.length]))
  const {x,w,s,rooms,gates}=p
  offsetX=x;localZ=s
+ // The public wall, its pocket and its lettering share the door's real
+ // dimensions. Compressing them with a deep room exposed the sliding leaf.
+ const closeHall=real.flat(i)?.t>WALL,edge=unit.ends.find(e=>e[4]==='back')
+ wallDoor(0,edge&&!closeHall?(edge[2]-.299)*sx:unit.w,1.34,unit.entry,1.12,0xede5d8)
+ const n=colliders.length,nn=fixtures.length,mm=vanityDisks.length,ll=lintels.length
+ const before=Object.fromEntries(Object.entries(batch).map(([k,v])=>[k,v.length]))
  bathAssets();fabrics();diningShapes()
  function at(u,v,d,fn,...args){
   offsetX=x+u;offsetZ=s*v;localZ=1
@@ -3816,17 +3817,15 @@ publicRealm()
    })
   }
   box(w*.5,.007,(1.34+end)/2,w-.08,.023,end-1.44,white,renderer.isWebGLRenderer?'parquet':'oak')
-  const front=unit.front,entry=unit.start,edge=unit.ends.find(e=>e[4]==='back')
-  if(edge){
-   wallDoor(0,edge[2]-.299,1.34,entry,1.12/unit.scale[0],0xede5d8)
-   privacy(false,1.34,edge[2]-.299,w,edge[2],edge[3],1)
-  }else wallDoor(0,w,1.34,entry,1.12/unit.scale[0],0xede5d8)
+   const front=unit.front,entry=unit.start
+   if(edge)privacy(false,1.34,edge[2]-.299,w,edge[2],edge[3],1)
   const lobbyBounds=rooms[0].bounds
   if(front>1.34){
    const [left,,right]=lobbyBounds
    if(i===7){
     line(true,left,1.34,3.61)
-    line(true,left,3.61,5.421,4.523,1.079)
+     // With the door at the landing, the turn is part of the open foyer.
+     if(!closeHall)line(true,left,3.61,5.421,4.523,1.079)
     line(false,5.421,0,left)
    }else{
     const a=max(left,entry-.969),b=min(right,entry+.969)
@@ -3838,7 +3837,7 @@ publicRealm()
    // Drawn without its passage, the flat stands apart from the landing
    // wall. Rooms that lean on that wall get one of their own just inside
    // it, with the lit panel of any window they had there.
-   if(real.flat(i)?.t>WALL){
+   if(closeHall){
     const z1=1.34+.006/unit.scale[1],[,,lo,hi]=edge||[0,0,-1,-1]
     const solid=(a,b)=>{
      if(b-a<.05)return
@@ -3850,8 +3849,6 @@ publicRealm()
     if(edge){
      const x=(lo+hi)/2
      at(0,z1,0,()=>{box(x,.354,0,hi-lo,.708,.129,wall,'plaster');box(x,2.876,0,hi-lo,.448,.129,wall,'plaster')})
-     // The window's lit pane goes with the room; the landing keeps one.
-     at(0,1.34,0,()=>box(x,1.675,0,hi-lo,1.955,.02,0xc6d5d3,'light'))
     }
    }
   }
@@ -5155,15 +5152,10 @@ let trueLid
  }
  parent=fix.children[top-1];landingGuard(-1.14);flush(false)
  parent=levelSigns
- // Where each flat's entrance door hangs. On the selling plans the door of
- // flats 2, 3, 4, 6 and 8 opens straight into the hall, so the passage that
- // leads there from the landing is shared and the leaf stands at its far
- // end. Sizes are given in slot space: divided by the units they are real.
+ // The optional long-passage comparison uses the old inner door positions.
  function entranceDoor(p,i){
   const [ux,uz]=p.units,[a,,c]=p.rooms[0].bounds,x=p.x+p.entry
-  // A flat drawn without its passage has the hall behind the landing door.
-  const near=real.flat(i)?.t>WALL
-  if(!hallDoors||!(p.threshold>1.35)||(near&&i!==7))return {x,z:p.s*1.34,turn:0,sx:1,sz:1,dx:1.09,dz:0,ux:1,uz:1,deep:false,inPassage:()=>false}
+  if(!hallDoors||!(p.threshold>1.35))return {x,z:p.s*1.34,turn:0,sx:1,sz:1,dx:1.09,dz:0,ux:1,uz:1,deep:false,inPassage:()=>false}
   if(i===7){
    // Flat 8 is entered sideways, through the wall of its passage.
    const clear=(1.079-.043)*p.calibration[1]-.012,depth=1.34+(4.523-1.34)*p.scale[1]
@@ -5193,6 +5185,13 @@ let trueLid
  // Viewer and a compact mortise lever on a two-finish back plate.
  cyl(0,1.52,s*.053,.032,.018,0xc89c61,'brass',.032,PI/2)
  cyl(0,1.52,s*.064,.017,.006,0x28201c,'plain',.017,PI/2)
+ if(!hang.deep){
+  // A flush brass pull clears the 70 mm half-depth of a sliding pocket.
+  box(-.385,1.071,s*.05,.073,.245,.011,0xb9976c,'brass')
+  box(-.385,1.071,s*.056,.052,.222,.005,0x40372f)
+  box(-.403,1.071,s*.06,.012,.222,.007,0xdabb87,'brass')
+  continue
+ }
  box(-.385,1.071,s*.057,.073,.245,.018,0xb9976c,'brass')
  box(-.385,1.071,s*.068,.061,.231,.007,0x40372f)
  cyl(-.385,1.103,s*.082,.051,.03,0xdab67c,'brass',.051,PI/2)
@@ -5249,7 +5248,7 @@ let trueLid
  while(levelSigns.children.length>8)levelSigns.remove(levelSigns.children[8])
  if(!k)return
  parent=levelSigns;levelSigns.position.y=k*H
- layouts.forEach(({x,s,entry},i)=>sign('№ '+((k-1)*8+i+1),x+entry,2.49,s*1.222,.6,.247,s>0?PI:0,'#43372a'))
+ layouts.forEach(({x,s,entry},i)=>sign('№ '+((k-1)*8+i+1),x+entry,2.504,s*1.22,.6,.247,s>0?PI:0,'#43372a'))
  sign(''+(k+1),1.91,2.61,1.215,.295,.182,PI,'#292824')
  sign('ЭТАЖ '+(k+1),-2.264,1.76,-3.2,1.21,.31,PI/2)
  }
@@ -5446,7 +5445,9 @@ const garage=new T.Group(),basement=[]
  apt=layouts.findIndex(p=>u>=p.x&&u<p.x+p.w&&w*p.s>0)
  if(apt>=0){
  let p=layouts[apt],x=u-p.x,z=abs(w)
- const here=z>9.34&&openBay(p,x)?terrace(p):p.rooms.find(({bounds:[a,b,c,d]})=>x>=a&&x<=c&&z>=b&&z<=d)
+ // The short return inside door 8 joins its foyer without another doorway.
+ const foyer=apt===7&&real.flat(apt)?.t>WALL&&x<p.rooms[0].bounds[0]&&z>=real.flat(apt).t&&z<=p.threshold
+ const here=foyer?p.rooms[0]:z>9.34&&openBay(p,x)?terrace(p):p.rooms.find(({bounds:[a,b,c,d]})=>x>=a&&x<=c&&z>=b&&z<=d)
  if(!here){apt=-1;room='Холл'}else{roomKey=here.id;room=here.name
  room='№ '+((k-1)*8+apt+1)+' · '+room}
  }

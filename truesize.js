@@ -109,12 +109,6 @@ int trueOwner(vec2 l,int mask){
  ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(f.x0-MARGIN)}&&l.x<${n(f.x1+MARGIN)}&&l.y*${n(f.s)}>${f.t>WALL?`(l.x>${n(f.sx0)}&&l.x<${n(f.sx1)}?${n(WALL)}:${n(BACK)})`:n(WALL)})return ${f.i};`).join('\n ')}
  return -1;
 }
-// True for the origin of a piece that hugs the landing side of the entrance
-// wall of a flat drawn nearer the landing: it stays whole where it is.
-bool trueHug(vec2 l,int mask){
- ${list.filter(f=>f.t>WALL).map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(f.x0-MARGIN)}&&l.x<${n(f.x1+MARGIN)}&&l.y*${n(f.s)}>.9)return true;`).join('\n ')}
- return false;
-}
 // That flat's map, also for points just outside its slot.
 vec2 trueApply(int i,vec2 l,out vec2 k){
  k=vec2(1.);
@@ -148,28 +142,20 @@ vec2 slotAt(vec2 l,float y){
  ${list.map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(left(f)-SLACK)}&&l.x<${n(right(f)+SLACK)}){zr=l.y*${n(f.s)};if(zr>${n(WALL)}${f.t>WALL?`||(home==${f.i}&&zr>${n(WALL-span(f)-.3)}&&!trueDoor(${n(f.e)},${n(f.s)},l,y))`:''})return vec2(${n(f.e)}+(l.x-${n(f.e)})*${n(1/f.kx)},${n(f.s)}*(${n(f.t)}+(zr-${n(WALL)})*${n(1/f.kz)}));}`).join('\n ')}
  return l;
 }
-// A world position as it is drawn, for the piece whose origin is given: a
-// piece that stands in a true-size flat moves as a whole, so nothing bends
-// where it reaches past the flat's edge or floor. Other pieces move only
-// the vertices that lie in the flat. zone: 1 when the vertex belongs to it.
+// Assign an entire instance to its origin's flat, or leave it in the building.
+// Otherwise a corner of a shared wall or slab can stretch across the landing.
+// Non-instanced surfaces pass the vertex itself as the origin.
 vec3 toTrue(vec3 origin,vec3 p,out vec2 scale,out float zone){
  scale=vec2(1.);zone=0.;
- if(trueGate.x<.5)return p;
+ if(!trueLevel(origin.y))return p;
  vec4 f=trueFrame();
- int mask=int(trueGate.x+.5),i=-1;
  vec2 d=origin.xz-f.xy,l=${local},k;
- // A piece that stands in the landing's lounge stays whole, also where it
- // reaches into a flat.
- bool held=trueLounge(l);
- if(trueLevel(origin.y)&&abs(l.x)<=${n(HALF)}&&abs(l.y)<=${n(DEPTH)}){
-  i=trueOwner(l,mask);
-  if(i<0&&origin!=p&&trueHug(l,mask))return p;
- }
- d=p.xz-f.xy;l=${local};
- if(i<0&&!held&&trueLevel(p.y)&&abs(l.x)<=${n(HALF)}&&abs(l.y)<=${n(DEPTH)})i=trueOwner(l,mask);
+ if(abs(l.x)>${n(HALF)}||abs(l.y)>${n(DEPTH)})return p;
+ int i=trueOwner(l,int(trueGate.x+.5));
  if(i<0)return p;
+ d=p.xz-f.xy;l=${local};
  vec2 m=trueApply(i,l,k);
- scale=abs(f.w)>.5?k.yx:k;zone=1.;
+ scale=abs(f.w)>.5?k.yx:k;zone=float(i+2);
  return vec3(f.x+m.x*f.z+m.y*f.w,p.y,f.y-m.x*f.w+m.y*f.z);
 }
 vec3 toTrue(vec3 p,out vec2 scale,out float zone){return toTrue(p,p,scale,zone);}
@@ -190,13 +176,15 @@ bool trueInside(vec3 p){
 // True for a piece of a flat, at its slot position p, that is not drawn: its
 // passage, and its rooms beside the passage unless seen from inside the flat
 // (and there not where the landing shows through the entrance).
-bool trueShed(vec3 p){
+bool trueShed(vec3 p,int owner){
  if(!trueLevel(p.y))return false;
  vec4 f=trueFrame();
  vec2 d=p.xz-f.xy,l=${local},k;
- int mask=int(trueGate.x+.5),home=int(trueEye.w+.5)-1;
- float zr;
- ${list.filter(f=>f.t>WALL).map(f=>`if((mask>>${f.i}&1)==1&&l.x>${n(f.x0-MARGIN)}&&l.x<${n(f.x1+MARGIN)}){zr=l.y*${n(f.s)};if(zr<${n(f.cut)}){if(l.x>${n(f.sx0)}&&l.x<${n(f.sx1)})return true;if(home!=${f.i})return true;return trueDoor(${n(f.e)},${n(f.s)},trueApply(${f.i},l,k),p.y);}return false;}`).join('\n ')}
+ int home=int(trueEye.w+.5)-1;
+ ${list.filter(f=>f.t>WALL).map(f=>`if(owner==${f.i}&&l.y*${n(f.s)}<${n(f.cut)}){
+  if(home!=${f.i}||(l.x>${n(f.sx0)}&&l.x<${n(f.sx1)}))return true;
+  return trueDoor(${n(f.e)},${n(f.s)},trueApply(${f.i},l,k),p.y);
+ }`).join('\n ')}
  return false;
 }
 // On the landing: true for the part of a true-size flat, given in slot
@@ -220,8 +208,7 @@ bool trueHidden(vec3 p){
 `
  if(active){
   const C=T.ShaderChunk
-  // xyz: where the vertex would be drawn without the map, w: 1 when it
-  // belongs to a true-size flat (or to a shader that never moves vertices).
+  // xyz: unmodified position, w: 0 building, 1 unmanaged, 2+ flat index.
   const varying='\n#ifndef TRUE_SIZE_VARYING\n#define TRUE_SIZE_VARYING\nvarying vec4 vTrue;\nvec3 trueWorld;\n#endif\n'
   C.common=glsl+varying+C.common
   // A true-size flat is wider and deeper than its slot, so the building's
@@ -237,7 +224,7 @@ bool trueHidden(vec3 p){
 		if ( trueHidden( vTrue.xyz ) ) discard;
 		#endif
 	} else {
-		if ( vTrue.w > 0.999 && trueShed( vTrue.xyz ) ) discard;
+		if ( vTrue.w > 1.5 && trueShed( vTrue.xyz, int(vTrue.w+.5)-2 ) ) discard;
 		if ( trueGate.w < -0.5 && trueCovered( vTrue.xyz ) ) discard;
 	}
 }
