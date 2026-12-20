@@ -39,7 +39,7 @@ export function trueSize(T,{blocks,layouts,flats,trees=true,collapse=true}){
  const active=list.length>0
  const DEPTH=11.5,REACH=10.75,EDGE=.02,NEAR=.15,MARGIN=.02,SLACK=.05,HALF=19,LOW=.1,HIGH=3.27
  // The building's own floor stays under the rooms; its ceiling is replaced.
- const FLOOR=.005,LID=3.065
+ const FLOOR=.005,LID=3.065,FACE=9.25
  // Beside its passage such a flat owns everything fixed to the room face of
  // the entrance wall (centre 1.34), so each piece moves or stays as a whole.
  const BACK=1.345
@@ -72,7 +72,7 @@ export function trueSize(T,{blocks,layouts,flats,trees=true,collapse=true}){
    a.set([f.x0-MARGIN,f.x1+MARGIN,f.s,f.i,
     f.e,f.t,f.kx,f.kz,
     f.sx0,f.sx1,f.t>WALL?f.cut:-100,WALL-span(f)-.3,
-    left(f),right(f),WALL+(REACH-f.t)*f.kz,0],j)
+    left(f),right(f),WALL+(REACH-f.t)*f.kz,WALL+(FACE-f.t)*f.kz],j)
    j+=16
   }
   a[0]=j/4
@@ -177,7 +177,9 @@ vec3 toTrue(vec3 origin,vec3 p,out vec2 scale,out float zone){
  vec2 d=origin.xz-f.xy,l=${local},k;
  if(abs(l.x)>${n(HALF)}||abs(l.y)>${n(DEPTH)})return p;
  int i=trueOwner(l);
- if(i<0)return p;
+ // Distinguish loose fittings at this level from the supporting slab
+ // below it. A neighbour's floor trim can start flush with that slab.
+ if(i<0){if(origin.y>trueGate.y&&origin.y<trueGate.y+3.02)zone=-1.;return p;}
  d=p.xz-f.xy;l=${local};
  vec2 m=trueApply(i,l,k);
  scale=abs(f.w)>.5?k.yx:k;zone=float(i+2);
@@ -188,15 +190,26 @@ vec3 toTrue(vec3 p,out vec2 scale){float zone;return toTrue(p,p,scale,zone);}
 vec3 toTrue(vec3 p){vec2 k;return toTrue(p,k);}
 // True when a drawn position lies inside the rooms of a true-size flat:
 // nothing of the building itself is drawn there.
-bool trueInside(vec3 p){
- if(trueGate.x<.5||p.y<trueGate.y+${n(FLOOR)}||p.y>trueGate.y+${n(LID)})return false;
+bool trueInside(vec3 p,float zone){
+ if(trueGate.x<.5||p.y<trueGate.y-.001||p.y>trueGate.y+${n(LID)})return false;
  vec4 f=trueFrame();
  vec2 d=p.xz-f.xy,l=${local};
  if(trueLounge(l))return false;
  for(int j=1;j<int(truePlans[0].x);j+=4){
   vec4 bounds=truePlans[j+3],info=truePlans[j],cut=truePlans[j+2];
-  if(l.x<=bounds.x+${n(EDGE)}||l.x>=bounds.y-${n(EDGE)})continue;
   float zr=l.y*info.z;
+  // From a recessed room the old facade and the adjacent interiors
+  // can extend into the open space beyond its windows. Clear only this
+  // storey's original shell, leaving the active bay and other wings intact.
+  // Preserve the subfloor and its exterior joints, but not the landing
+  // inlays or skirting that would show through the glass above it.
+  bool joint=p.y<trueGate.y+${n(FLOOR)};
+  if(trueEye.w==info.w+1.&&abs(l.x)<${n(HALF)}&&zr>=bounds.w&&zr<${n(REACH)}){
+   // The underside of the shared ceiling starts at 3.02 m. Keep it
+   // continuous over the recess so the next storey can't show through.
+   return zone<-.5||(!joint&&p.y<trueGate.y+3.015);
+  }
+  if(joint||l.x<=bounds.x+${n(EDGE)}||l.x>=bounds.y-${n(EDGE)})continue;
   if(zr>${n(WALL+NEAR)}&&zr<bounds.z)return true;
   if(cut.z>0.&&trueEye.w==info.w+1.&&zr<=${n(WALL+NEAR)}&&zr>cut.w){
    // Keep the full-height entrance, including the plaster over the lintel.
@@ -239,7 +252,7 @@ bool trueHidden(vec3 p){
 `
  if(active){
   const C=T.ShaderChunk
-  // xyz: unmodified position, w: 0 building, 1 unmanaged, 2+ plan row.
+  // xyz: original position, w: -1 neighbour, 0 structure, 1 unmanaged, 2+ plan row.
   const varying='\n#ifndef TRUE_SIZE_VARYING\n#define TRUE_SIZE_VARYING\nvarying vec4 vTrue;\nvec3 trueWorld;\n#endif\n'
   C.common=glsl+varying+C.common
   // A true-size flat is wider and deeper than its slot, so the building's
@@ -250,7 +263,7 @@ bool trueHidden(vec3 p){
   // still drawn into the sun's shadow map, so the daylight stays as it was.
   C.clipping_planes_fragment=`if ( trueGate.x > 0.5 ) {
 	if ( vTrue.w < 0.001 ) {
-		if ( trueInside( vTrue.xyz ) ) discard;
+		if ( trueInside( vTrue.xyz, vTrue.w ) ) discard;
 		#ifndef DEPTH_PACKING
 		if ( trueHidden( vTrue.xyz ) ) discard;
 		#endif

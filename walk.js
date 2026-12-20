@@ -1,6 +1,6 @@
 import {collection} from './collection.js?v=rooms2'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=rooms2'
+import {trueSize,WALL} from './truesize.js?v=levels1'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -2261,6 +2261,9 @@ publicRealm()
  box(0,s>0?27.5:26,9.55,5.97,s>0?49:52,.27,ivory,'base')
  for(let f=0;f<=top;f++){
  const y=f*H,c=f<2?0x585454:f<(i===2?8:9)?tint:ivory
+ // Recessed flats look down onto the joint with the slab. Stagger the
+ // exposed tops by 2–4 mm, below the 5 mm floor finish cut in truesize.
+ const seam=f ? .004 : 0,cap=H+.004
  if(f===2||f===(i===2?8:9)){
  box(0,y-.078,9.884,37.35,.175,.62,f===2?0x383432:0xc9b698,'stone')
  box(0,y+.034,9.924,37.44,.049,.674,f===2?0x70635a:0xe9d2ac)
@@ -2289,10 +2292,10 @@ publicRealm()
    // Keep the three centres within the floor's 100 mm ownership margin
    // so the edge and soffit move with the tiles and rail at true size.
    box(x,y-.09,9.814,step-.30,.21,1.096,ivory,'sandstone')
-   box(x,y+H-.095,9.82,step-.30,.20,1.08,ivory,'plaster')
+   box(x,y+H-.095,9.82,step-.30,.194,1.08,ivory,'plaster')
    box(x,y-.09,10.364,step-.02,.218,.059,c,'stone')
    for(const t of [-1,1]){
-    box(x+t*(step/2-.083),y+H/2,9.816,.166,H,1.094,c,'plaster')
+    box(x+t*(step/2-.083),y+H/2+.003,9.816,.166,H,1.094,c,'plaster')
     box(x+t*(step/2-.18),y+1.45,9.816,.03,2.91,1.09,ivory,'stone')
    }
    if(elevations){
@@ -2320,14 +2323,11 @@ publicRealm()
    const edge=mid+d*step*.5,inner=x+d*win*.5
    box((edge+inner)*.5,y,z,abs(edge-inner),h,t,color,mat)
  }
- // A resized balcony can look down onto the next shop as well.
- // Lap the whole row over the subfloor by 4 mm to separate the tops.
- const cap=H+(!f&&terrace(p) ? .004 : 0)
- for(let d of [-1,1])jamb(d,cap,y+cap/2,9.52,.34,c,f<2?'sandstone':'plaster')
+ for(let d of [-1,1])jamb(d,cap-seam,y+(cap+seam)/2,9.52,.34,c,f<2?'sandstone':'plaster')
  box(x,y+sill/2,9.52,win,sill,.34,c,'plaster')
  if(f){
  box(mid,y+sill/2,9.337,step,sill,.035,wall)
- box(mid,y+(head+H)/2,9.337,step,H-head,.035,wall)
+ box(mid,y+(head+H+.002)/2,9.337,step,H+.002-head,.035,wall)
  for(let d of [-1,1])jamb(d,head-sill,y+(head+sill)/2,9.337,.035,wall)
  box(x,y+sill,9.24,win+.08,.052,.36,ivory)
  }
@@ -2397,10 +2397,11 @@ publicRealm()
  box(x,2.818,9.814,win+.334,.047,.231,0x615342,'brass')
  box(x,2.788,9.874,win+.232,.014,.028,0xffdea5,'light')
  }
- box(a+breaks[j]+.1,y+H/2,9.84,.25,H,.31,f<2?0x584f47:f<9?tint:ivory,'plaster')
+ box(a+breaks[j]+.1,y+H/2+.002,9.84,.25,H,.31,f<2?0x584f47:f<9?tint:ivory,'plaster')
  if(f>1&&j%2===0){
  for(let t of [-1,1])box(x+t*(step*.5-.129),y+H*.49,9.96,.27,H,.81,f>=9?ivory:c,'plaster')
- box(x,y+.011,10.351,step,.258,.104,f>=9?ivory:c,'plaster')
+ // Recess the edge strip into the stone so its top and ends don't fight it.
+ box(x,y+.011,10.351,step-.012,.246,.104,f>=9?ivory:c,'plaster')
  }
  if(f===0){
  box(x,y+2.34,9.661,win,.058,.19,0x7a673e,'brass')
@@ -3190,8 +3191,9 @@ publicRealm()
  box(s*2.42,2.989,5.17,.112,.045,8.19,0xe1d6c4)
  box(s*2.42,2.966,5.17,.039,.008,8.19,0xffebc9,'light')
  }
- box(0,3.04,3.6775,37,.04,11.955,ivory)
- for(let side of [-1,1])box(side*10.43,3.04,-5.99,16.15,.04,7.4,ivory)
+ // Seat the shared ceiling 2 mm above the true-size ceiling at the recess.
+ box(0,3.042,3.6775,37,.04,11.955,ivory)
+ for(let side of [-1,1])box(side*10.43,3.042,-5.99,16.15,.04,7.4,ivory)
  for(let s of [-1,1])box(s*10.43,-.106,-5.99,16.15,.212,7.4,white,ground?'stone':'oak')
  // Carry the stair enclosure out to the corridor and into the adjoining
  // partitions at x = ±3. Keep the inside faces at ±2.28 for the stair trim.
@@ -6477,7 +6479,7 @@ function cameraPose(dt,support){
  // shader inputs and shadow casters untouched. The mirror needs its own eye.
  const clipMatrix=new T.Matrix4(),clipFrustum=new T.Frustum(),hiddenDraws=[]
  let roomView=null,roomCache=null
- const subsets=new WeakMap(),drawRanges=[]
+ const subsets=new WeakMap(),drawRanges=[],overhangKeys=layouts.map(()=>({}))
  function selectInstances(mesh,ids,plan){
   if(ids.length===mesh.count||ids.length===0||mesh.count<5||lighting.active||
      mesh.userData.classic||mesh.material.userData.foliage)return null
@@ -6515,6 +6517,10 @@ function cameraPose(dt,support){
   // the facade. Include their slot positions before testing the scaled view.
   const depth=terrace(p)?10.45:9.59
   const unit=new T.Box3(new T.Vector3(p.x-.19,height-.03,1.14),new T.Vector3(p.x+p.w+.19,height+3.09,depth))
+  // A recessed window can see the underside of the balcony one floor up.
+  // Keep just the outer edge and tracks, separate from the active room's
+  // subset because repeated floors share the same instance buffers.
+  const overhang=new T.Box3(new T.Vector3(p.x-3,height+H,9.25),new T.Vector3(p.x+p.w+3,height+H+.06,10.45))
   const cuts=[0,...p.windows,p.w],windows=[]
   for(let j=0;j<cuts.length-1;j++){
    const span=cuts[j+1]-cuts[j],center=p.x+p.bays[j][0]
@@ -6572,7 +6578,8 @@ function cameraPose(dt,support){
    if(!m.isInstancedMesh||!m.instanceColor||m===trueLid||m.parent.parent===levelSigns||
       m.parent===levelSigns||vestibules.some(v=>v.leaves.includes(m.parent)))return
    const deck=m.parent.parent===fix||m.parent.parent===decor
-   if(deck&&m.parent.position.y!==height){away.push(m);return}
+   const above=deck&&m.parent.position.y===height+H
+   if(deck&&!above&&m.parent.position.y!==height){away.push(m);return}
    const ranges=wingRanges.get(m)
    if(ranges){
     const groups=ranges.map(r=>{
@@ -6592,14 +6599,16 @@ function cameraPose(dt,support){
    if(deck){
     // Repeated floors batch the same material across all eight units.
     // Tighten the visibility test to the instances in this one, once per visit.
+    const region=above?overhang:unit
+    if(!bounds.intersectsBox(region)){away.push(m);return}
     const part=new T.Box3(),ids=[]
     for(let k=0;k<m.count;k++){
      m.getMatrixAt(k,instance)
      piece.copy(m.geometry.boundingBox).applyMatrix4(instance.premultiply(transform))
-     if(unit.intersectsBox(piece)){part.union(piece);ids.push(k)}
+     if(region.intersectsBox(piece)){part.union(piece);ids.push(k)}
     }
     if(part.isEmpty())away.push(m)
-    else interior.push({mesh:m,world:grown(part.expandByScalar(.03)).applyMatrix4(toWorld),subset:selectInstances(m,ids,p)})
+    else interior.push({mesh:m,world:grown(part.expandByScalar(.03)).applyMatrix4(toWorld),subset:selectInstances(m,ids,above?overhangKeys[i]:p)})
    }else if(!bounds.intersectsBox(unit)){
     if(bounds.max.z<9.29)away.push(m)
     else outside.push({mesh:m,bounds})
