@@ -2332,15 +2332,19 @@ publicRealm()
  box(x,y+sill,9.24,win+.08,.052,.36,ivory)
  }
  box(x,y+(head+cap)/2,9.52,win,cap-head,.34,c,'plaster')
+ // The glazed facade supplies the only frame. Keep the first living
+ // room's fixed version separate while its opening casement streams in.
+ legacy=i===0&&f===1&&p===layouts[0]&&j===1
  for(let d of [-1,1]){
  box(x+d*win*.5,y+(sill+head)*.5,f?9.44:9.5,.057,head-sill,.112,sashFinish)
  box(x,y+(d>0?head:sill),f?9.44:9.49,win+.052,.057,.112,sashFinish)
  }
  box(x-.135*win,y+(sill+head)/2,f?9.461:9.54,.043,head-sill,.092,sashFinish)
+ for(let k of [-1,1])box(x+k*(win*.5-.042),y+(sill+head)*.5,f?9.495:9.57,.012,head-sill,.012,0x999387)
+ legacy=false
  box(x,y+sill-.044,f?9.639:9.73,win+.102,.06,f?.438:.25,0xa59a88)
  box(x,y+sill-.005,f?9.646:9.747,win+.149,.014,f?.454:.252,0x948f85)
  box(x,y+sill-.036,9.867,win+.149,.034,.012,0x938b80)
- for(let k of [-1,1])box(x+k*(win*.5-.042),y+(sill+head)*.5,f?9.495:9.57,.012,head-sill,.012,0x999387)
  box(x,y+head+.072,9.703,win+.11,.086,.115,f<2?0x615951:0xf7efdc)
  if(f===top&&j%2===1)part('crown',x,y+head-.45,9.89,win+.34,.88,.43,ivory,'plaster',s>0?0:PI)
  if(f===1&&j%2===1){
@@ -3744,32 +3748,23 @@ publicRealm()
  function internalSashes(){const end=unit.end
    const breaks=[0,...unit.openings.map(r=>r[1])]
    for(let j=0;j<breaks.length-1;j++){
-    // Skip only the actual moving casement when the Blender suite is shown.
-    legacy=i===0&&j===1
     const span=breaks[j+1]-breaks[j],X=unit.bays[j][0]/sx,win=unit.bays[j][1]/sx
     if(openBay(unit,X*sx))continue
-    const left=X-.135*win,right=X+.5*win
-    const casing=0x837f76
-    for(const t of [-1,1]){
-     const u=X+t*(win*.5-.019)
-     box(u,1.59,(end+0.032),.036,2.073,.061,casing)
-     box(u-t*.02,1.59,(end+0.058),.005,2.047,.019,0x555653)
-     box(X,1.59+t*1.016,(end+0.017),win-.062,.036,.06,casing)
-     box(X,1.59+t*.996,(end+0.048),win-.061,.005,.018,0x555653)
-    }
-    box(left,1.59,(end+0.071),.039,2.019,.118,casing)
-    box(left-.014,1.59,(end+0.009),.005,2.019,.014,0x5c5b57)
+    legacy=i===0&&j===1
+    // Hardware belongs on the inner faces of the facade posts. Convert
+    // their positions back to plan coordinates before chart() scales them.
+    const u=X-.135*win+.004/sx,right=X+.5*win-.017/sx
+    const jamb=1.34+(9.44-.056-1.34)/sz,post=1.34+(9.461-.046-1.34)/sz
     for(let y of [.79,2.44]){
-     cyl(right-.021,y,(end-0.013),.024,.124,casing)
-     cyl(right-.021,y+.027,(end-0.013),.025,.007,0x94826d,'brass')
+     cyl(right,y,jamb-.007,.024,.124,0x837f76)
+     cyl(right,y+.027,jamb-.007,.025,.007,0x94826d,'brass')
     }
-    part('dinePanel',left+.014,1.601,(end+0.004),.037,.08,.021,0x272725)
-    cyl(left+.014,1.601,(end-0.031),.025,.051,0x887c68,'brass',.025,PI/2)
-    part('dinePanel',left+.014,1.535,(end-0.059),.026,.162,.025,0xb19b76,'brass')
+    part('dinePanel',u,1.601,post-.008,.037,.08,.021,0x272725)
+    cyl(u,1.601,post-.041,.025,.051,0x887c68,'brass',.025,PI/2)
+    part('dinePanel',u,1.535,post-.069,.026,.162,.025,0xb19b76,'brass')
     for(const v of [-1,1]){
-     const x0=left+.014
-     cyl(x0,1.601+v*.029,(end-0.008),.006,.003,0x9a8f7e,'brass',.006,PI/2)
-     box(x0,1.601+v*.029,(end-0.010),.004,.001,.001,0x6b604f)
+     cyl(u,1.601+v*.029,post-.020,.006,.003,0x9a8f7e,'brass',.006,PI/2)
+     box(u,1.601+v*.029,post-.022,.004,.001,.001,0x6b604f)
     }
     box(X,.513,(end-0.189),win+.058,.021,.181,0xded7cb)
     box(X,.516,(end-0.278),win+.073,.017,.011,0xa6885e,'brass')
@@ -5248,6 +5243,7 @@ let trueLid
  }
  // Swap only the first residential copy, preserving every shared instance buffer.
  const classic=[...fix.children[0].children,...decor.children[0].children].filter(m=>m.userData.classic)
+ const fixedSash=roots[0].children.find(m=>m.userData.classic)
  let home=null,seated=false,bedAssist=false,showed=false
  const special=()=>home&&focus===0&&floorIndex===1&&furnished
  const bedCollider=flat.objects.find(([x,z])=>abs(x+14.09)<.001&&abs(z-2.467)<.002)
@@ -5264,6 +5260,7 @@ let trueLid
  function syncHome(){
   home?.set(!!special(),!!(store.gpu&&focus===0&&floorIndex===1&&!requested&&!furnished))
   for(const mesh of classic)mesh.visible=!special()&&!home?.drapes
+  fixedSash.visible=!home?.drapes
   for(const mesh of serviceMeshes)mesh.visible=!!special()
   if(!special()){seated=false;bedAssist=false}
  }
@@ -5770,6 +5767,7 @@ const garage=new T.Group(),basement=[]
         if(close)home.detail()
         return home.load(room.slice(2))
        })])
+       if(suite&&room==='0-l')syncHome()
        readyRooms.add(id)
       }))
      }
