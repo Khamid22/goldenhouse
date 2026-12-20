@@ -5029,6 +5029,7 @@ let trueLid
  for(let mesh of stair.children)if(mesh.geometry===geo.box)mesh.castShadow=true
  // Central stairwell, intermediate landings and roof
  let furnished=true,focus=-1,floorIndex=0,doorRevision=0,doorList=[],levelSigns=new T.Group()
+ let slideRevision=0
  // Immutable instancing buffers remain shared across repeated landings and layouts.
  function copyLevel(src){
  const copy=src.clone()
@@ -5164,7 +5165,7 @@ let trueLid
    }
    if(ranges.length>1){
     wingRanges.set(batch,ranges)
-    streetSections.push({mesh:batch,groups:ranges.map(r=>({...r,world:r.box,near:true,hit:false}))})
+     streetSections.push({mesh:batch,groups:ranges.map(r=>({start:r.start,size:r.size,world:r.box,near:true,hit:0,keep:false}))})
    }
    batch.computeBoundingBox()
    batch.boundingSphere=batch.boundingBox.getBoundingSphere(new T.Sphere())
@@ -6332,7 +6333,11 @@ function cameraPose(dt,support){
  function surfacePass(size,msaa=0){
  const plane=new Reflector(geo.plane,{textureWidth:size,textureHeight:size,clipBias:.00008,multisample:msaa})
  plane.rotation.x=-PI/2
- plane.beforeCapture=cam=>{sky.position.copy(cam.position);sky.updateMatrixWorld();if(plane===floorMirror||plane===bathView.plane)clipRoom(cam)}
+ plane.beforeCapture=cam=>{
+  sky.position.copy(cam.position);sky.updateMatrixWorld()
+  if(plane===poolView.plane)clipOpen(cam,true)
+  else clipRoom(cam)
+ }
  const previous=new T.Matrix4(),projection=new T.Matrix4()
  const rim=new T.Vector3()
  const padded=new T.PerspectiveCamera(),orient=new T.Matrix4()
@@ -6464,9 +6469,12 @@ function cameraPose(dt,support){
   if(shadowDue&&(renderer.shadowMap.needsUpdate||performance.now()>=shadowDue)){
    shadowDue=0;renderer.shadowMap.needsUpdate=true
   }
-  if(renderer.shadowMap.needsUpdate||transformRevision!==doorRevision||garageActive!==parked){
+  // Sliding entrance panels already updated their own descendants. They
+  // invalidate reflection history without moving the other fifteen floors.
+  const revision=doorRevision-slideRevision
+  if(renderer.shadowMap.needsUpdate||transformRevision!==revision||garageActive!==parked){
    scene.updateMatrixWorld(true)
-   transformRevision=doorRevision;garageActive=parked
+   transformRevision=revision;garageActive=parked
   }else sky.updateMatrixWorld()
  }
 
@@ -6586,7 +6594,7 @@ function cameraPose(dt,support){
      // move with the occupied apartment. Never portal-test its own walls.
      const near=unit.intersectsBox(bounds)
      const world=near?grown(bounds.clone()).applyMatrix4(toWorld):r.box
-     return {...r,bounds,world,near,hit:false}
+     return {start:r.start,size:r.size,world,near,hit:0,keep:false,bounds}
     })
     sections.push({mesh:m,groups})
     return
@@ -6621,27 +6629,30 @@ function cameraPose(dt,support){
  }
  // Reuse the same GPU buffers while looking around. A stationary selection
  // needs neither a fresh upload nor a draw call for each surviving section.
- const wingBuffers=new WeakMap()
- function clipSections(item,throughOpening){
+ // Each pass needs its own hit mask and upload buffer. Otherwise drawing
+ // a reflection invalidates the stationary camera's selection every frame.
+ const wingBuffers=new WeakMap(),waterBuffers=new WeakMap()
+ function clipSections(item,throughOpening,buffers=wingBuffers){
   const {mesh,groups}=item
   if(!mesh.visible)return
+  const bit=buffers===wingBuffers?1:2
   let count=0,changed=false
   for(const g of groups){
-   const hit=clipFrustum.intersectsBox(g.world)&&(g.near||throughOpening(g.bounds))
+   const hit=g.keep||clipFrustum.intersectsBox(g.world)&&(g.near||throughOpening(g.bounds))
    if(hit)count+=g.size
-   if(hit!==g.hit){g.hit=hit;changed=true}
+   if(hit!==!!(g.hit&bit)){g.hit^=bit;changed=true}
   }
   if(count===0){hiddenDraws.push(mesh);mesh.visible=false;return}
   if(count===mesh.count)return
-  let subset=wingBuffers.get(mesh)
+  let subset=buffers.get(mesh)
   if(!subset){
    subset={matrices:mesh.instanceMatrix.clone(),colors:mesh.instanceColor.clone()}
-   wingBuffers.set(mesh,subset)
+   buffers.set(mesh,subset)
   }
   if(changed||subset.owner!==groups){
    const {matrices,colors}=subset
    let k=0
-   for(const {hit,start,size} of groups)if(hit){
+   for(const {hit,start,size} of groups)if(hit&bit){
     matrices.array.set(mesh.instanceMatrix.array.subarray(start*16,(start+size)*16),k*16)
     colors.array.set(mesh.instanceColor.array.subarray(start*3,(start+size)*3),k*3)
     k+=size
@@ -6695,9 +6706,85 @@ function cameraPose(dt,support){
   for(const mesh of landingCache.away)if(mesh.visible){hiddenDraws.push(mesh);mesh.visible=false}
   return true
  }
+ // Only the basin samples this reflection. Enclose its full waterline, waves
+ // and filtering footprint. Tighten the visibility test, never the capture
+ // camera or the texture. Keep the full frustum if it crosses the eye plane.
+ const waterPoint=new T.Vector3()
+ function waterBounds(eye){
+  const project=poolView.matrix.value,q=project.elements
+  const distance=eye.position.distanceTo(pool.center)
+  let l=1,b=1,r=0,t=0
+  for(const x of [-3.7,3.7])for(const z of [-2.7,4.7]){
+   if(q[3]*x+q[7]*.4875+q[11]*z+q[15]<.1)return
+   const p=waterPoint.set(x,.4875,z).applyMatrix4(project)
+   l=min(l,p.x);b=min(b,p.y);r=max(r,p.x);t=max(t,p.y)
+  }
+  const pad=.055+.82/(distance-3)
+  l=max(0,l-pad);b=max(0,b-pad);r=min(1,r+pad);t=min(1,t+pad)
+  if(l>=r||b>=t)return
+  const m=clipMatrix.elements
+  for(let i=0;i<16;i+=4){
+   m[i]=(m[i]-(l+r-1)*m[i+3])/(r-l)
+   m[i+1]=(m[i+1]-(b+t-1)*m[i+3])/(t-b)
+  }
+ }
+ // Balconies and the pool mirror do not have a single
+ // window portal. Test static batches against the actual eye for each pass.
+ // The true-size vertex shader can move a whole floor beyond its slot.
+ let openCache
+ function clipOpen(eye,water=false){
+  if(parked||renderer.shadowMap.needsUpdate)return
+  // At the fountain the reflection fills most of the view and testing
+  // individual runs costs more than drawing the original street batches.
+  if(water){
+   if(eye.position.distanceToSquared(pool.center)<144)return
+  }else if(eye!==camera||focus<0||!streetActive)return
+  if(!openCache||openCache.focus!==focus||openCache.floor!==floorIndex||openCache.version!==roomVersion||
+     openCache.streetActive!==streetActive||openCache.furnished!==furnished||openCache.home!==home){
+   const zone=new T.Box3(),height=floorIndex*H
+   if(real.active&&focus>=0&&floorIndex>0){
+    zone.min.set(-19.2,height-.2,-11.7);zone.max.set(19.2,height+3.4,11.7)
+    zone.applyMatrix4(roots[focus].matrixWorld)
+   }
+   const draws=[],sections=[],others=[]
+   scene.traverseVisible(mesh=>{
+    if(!mesh.isMesh||!mesh.frustumCulled||mesh.children.length||mesh===sky)return
+    const ranges=wingRanges.get(mesh)
+    if(ranges){
+     sections.push({mesh,groups:ranges.map(r=>({start:r.start,size:r.size,world:r.box,near:true,hit:0,keep:zone.intersectsBox(r.box)}))})
+     return
+    }
+    const parent=mesh.parent
+    if(!mesh.isInstancedMesh||!mesh.instanceColor||
+       parent!==scene&&!roots.includes(parent)&&!fixedWings.includes(parent)&&
+       parent.parent!==fix&&parent.parent!==decor&&parent.parent!==stairs){
+     others.push(mesh);return
+    }
+    if(!mesh.boundingBox)mesh.computeBoundingBox()
+    const box=mesh.boundingBox.clone().applyMatrix4(mesh.matrixWorld).expandByScalar(.26)
+    if(zone.intersectsBox(box))others.push(mesh)
+    else draws.push({mesh,box})
+   })
+   openCache={focus,floor:floorIndex,version:roomVersion,streetActive,furnished,home,draws,sections,others}
+  }
+  clipMatrix.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse)
+  if(water)waterBounds(eye)
+  clipFrustum.setFromProjectionMatrix(clipMatrix)
+  if(water)for(const mesh of openCache.others)if(mesh.visible&&!clipFrustum.intersectsObject(mesh)){
+   hiddenDraws.push(mesh);mesh.visible=false
+  }
+  for(const {mesh,box} of openCache.draws)if(mesh.visible&&!clipFrustum.intersectsBox(box)){
+   hiddenDraws.push(mesh);mesh.visible=false
+  }
+  const buffers=water?waterBuffers:wingBuffers
+  for(const item of openCache.sections)clipSections(item,null,buffers)
+ }
  function clipRoom(eye,origin=eye.position){
   if(renderer.shadowMap.needsUpdate)return
-  if(!roomView)return clipLanding(eye)
+  if(!roomView){
+   if(clipLanding(eye))return true
+   return clipOpen(eye)
+  }
   const {p,away,interior,outside,windows}=roomView
   // An opening entrance requires the hall only inside the door's sight cone.
   // Expand the portal on all sides to keep trim and oblique views intact.
@@ -7626,7 +7713,7 @@ function finishFrame(dt){
  uniforms.pixel.value.set(1/w,1/h);uniforms.fovScale.value=h*camera.projectionMatrix.elements[5]*.5
  thinLine.value=2.8/h
  roomView=renderer.shadowMap.needsUpdate?null:roomForEye()
- if(roomView||elevations)camera.updateMatrixWorld()
+ camera.updateMatrixWorld()
  if(roomProbes&&renderer.shadowMap.needsUpdate===false)refreshRooms()
  renderer.setRenderTarget(rt)
  let enclosed=false
@@ -7634,7 +7721,6 @@ function finishFrame(dt){
   enclosed=clipRoom(camera)
   if(!renderer.shadowMap.needsUpdate){
     if(streetActive&&focus<0){
-     camera.updateMatrixWorld()
      clipFrustum.setFromProjectionMatrix(clipMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
      for(const item of streetSections)clipSections(item)
     }
@@ -7774,7 +7860,8 @@ function finishFrame(dt){
   const delta=target-state.open
   if(abs(delta)<.00032)continue
   const open=state.open+=delta*min(dt*(deep?9:14),1)
-  door.position.set(x+dx*open,0,z+dz*open);doorRevision++
+  door.position.set(x+dx*open,0,z+dz*open)
+  door.updateMatrixWorld(true);slideRevision++;doorRevision++
  }
  }
  approachEntrances(dt)
