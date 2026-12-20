@@ -247,6 +247,10 @@ const draped={
   tint:{Laurel_throw:0x62768a,Linen_A:0xcdc2aa,Linen_B:0xb98672}}
 }
 const drapedPieces=['Cotton_sateen','Laurel_throw','Oxford_A','Oxford_B','Linen_A','Linen_B','Muslin_mattress']
+// The cloth export uses apartment 1's coordinates. Anchor the shared copy
+// at its bed centre so true-size room selection sees the same apartment
+// as the frame, even after the bed is rotated. Keep the original for jumping.
+const bedX=4.4105,bedZ=2.467,pillowBack=1.528
 function bedding(store){
  return store.share('draped-bedding',async()=>{
   const [{items},set,linen,rough,folds]=await Promise.all([store.manifest('A-2-1-b'),store.model('suite-b-cloth'),
@@ -256,7 +260,8 @@ function bedding(store){
   const tiled=t=>{const c=t.clone();c.channel=2;return c}
   const weave=tiled(linen),orm=tiled(rough)
   return drapedPieces.map(name=>{
-   const {geometry,material:source}=set.find(m=>m.name===name),item=items[name]
+   const {geometry:original,material:source}=set.find(m=>m.name===name),item=items[name]
+   const geometry=original.clone().translate(-bedX,0,-bedZ)
    const uv=item.weaveUV===1?geometry.attributes.uv1:geometry.attributes.uv
    const v=new T.BufferAttribute(new Float32Array(2*uv.count),2)
    for(let i=0;i<uv.count;i++)v.setXY(i,uv.getX(i)*item.uvScale[0],uv.getY(i)*item.uvScale[1])
@@ -434,7 +439,7 @@ export async function collection(store,key,pivot=null,hinges=null){
   }
  }
  const cloths=drapes.length?bedding(store).then(pieces=>drapes.flatMap(([{fit:[sx,dy,back,sz],tint,mattress},pose])=>{
-  const seat=pose.clone().multiply(new T.Matrix4().makeScale(sx,1,sz).setPosition(-4.4105*sx,dy,back-1.528*sz))
+  const seat=pose.clone().multiply(new T.Matrix4().makeScale(sx,1,sz).setPosition(0,dy,back+(bedZ-pillowBack)*sz))
   return pieces.filter(p=>mattress||p.name!=='Muslin_mattress').map(({name,geometry,surface})=>{
    const mesh=new T.InstancedMesh(geometry,surface(tint?.[name]),1)
    mesh.name='draped '+name

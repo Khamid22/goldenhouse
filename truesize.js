@@ -198,8 +198,13 @@ bool trueInside(vec3 p){
   if(l.x<=bounds.x+${n(EDGE)}||l.x>=bounds.y-${n(EDGE)})continue;
   float zr=l.y*info.z;
   if(zr>${n(WALL+NEAR)}&&zr<bounds.z)return true;
-  if(cut.z>0.&&trueEye.w==info.w+1.&&zr<=${n(WALL+NEAR)}&&zr>cut.w)
-   return !trueDoor(truePlans[j+1].x,info.z,l,p.y);
+  if(cut.z>0.&&trueEye.w==info.w+1.&&zr<=${n(WALL+NEAR)}&&zr>cut.w){
+   // Keep the full-height entrance, including the plaster over the lintel.
+   // Only the landing behind it needs the restricted sight line.
+   float entry=truePlans[j+1].x;
+   if(l.x>entry-.67&&l.x<entry+1.66&&abs(zr-1.34)<.1)return false;
+   return !trueDoor(entry,info.z,l,p.y);
+  }
  }
  return false;
 }

@@ -1,6 +1,6 @@
-import {collection} from './collection.js?v=render1'
+import {collection} from './collection.js?v=rooms2'
 import * as T from './vendor/three.module.min.js'
-import {trueSize,WALL} from './truesize.js?v=render1'
+import {trueSize,WALL} from './truesize.js?v=rooms2'
 import {grain as surfaceGrain} from './grain.js'
 const $=s=>document.getElementById(s),{sin,cos,abs,PI,min,max,sqrt,hypot}=Math,clamp=(x,a,b)=>min(max(a,x),b)
 let seed=855
@@ -2284,9 +2284,11 @@ publicRealm()
  if(f&&openBay(p,x-a)){
    // Open-air reveals and continuous slab edge. Leave the room glazing at the inner door.
    const dark=railFinish,lip=10.31
-   box(x,y-.128,9.814,step,.286,1.096,ivory,'sandstone')
-   box(x,y+H-.116,9.82,step,.191,1.08,ivory,'plaster')
-   box(x,y-.123,10.364,step,.284,.059,c,'stone')
+   // Seat the slab and soffit inside the 166 mm side returns. Coincident
+   // ends on all three boxes alternated between white and plaster in motion.
+   box(x,y-.128,9.814,step-.30,.286,1.096,ivory,'sandstone')
+   box(x,y+H-.116,9.82,step-.30,.191,1.08,ivory,'plaster')
+   box(x,y-.123,10.364,step-.02,.284,.059,c,'stone')
    for(const t of [-1,1]){
     box(x+t*(step/2-.083),y+H/2,9.816,.166,H,1.094,c,'plaster')
     box(x+t*(step/2-.18),y+1.45,9.816,.03,2.91,1.09,ivory,'stone')
@@ -5065,7 +5067,7 @@ let trueLid
  // share geometry and material across all four wings. Submit each in one
  // draw with precomputed world transforms. Transparent sort order, sliding
  // doors, the active flat and per-building room selectors remain separate.
- const streetDraws=[],localDraws=[],turned=[]
+ const streetDraws=[],localDraws=[],turned=[],wingRanges=new WeakMap(),streetSections=[]
  let reduced=false
  function distantProps(){
   // Conservative distance to the closest ground floor shell. Revert to
@@ -5124,18 +5126,38 @@ let trueLid
    if(!batches.has(key))batches.set(key,[])
    batches.get(key).push(mesh)
   }
+  const pieceBounds=new T.Box3()
   for(const list of batches.values()){
    if(list.length<2)continue
    const first=list[0],length=list.reduce((n,m)=>n+m.count,0)
    const batch=new T.InstancedMesh(first.geometry,first.material,length)
    batch.castShadow=first.castShadow;batch.receiveShadow=first.receiveShadow;batch.renderOrder=first.renderOrder
+   // Keep each opaque draw in its original order. Bounds for short runs of
+   // instances allow a window view to skip entire wings and hidden storeys.
+   const ranges=[],shape=first.geometry
+   if(!shape.boundingBox)shape.computeBoundingBox()
+   const step=(shape.index?.count??shape.attributes.position.count)>300?16:64
    let index=0
    for(const m of list){
+    const start=index,local=[]
     for(let k=0;k<m.count;k++){
      m.getMatrixAt(k,matrix);m.getColorAt(k,color)
      batch.setMatrixAt(index,matrix.premultiply(m.matrixWorld));batch.setColorAt(index++,color)
+     if(k%step===0)local.push({start:k,size:0,box:new T.Box3()})
+     const range=local[local.length-1]
+     range.size++
+     range.box.union(pieceBounds.copy(shape.boundingBox).applyMatrix4(matrix))
     }
+    for(const r of local){
+     r.box.expandByScalar(.26)
+     ranges.push({start:start+r.start,size:r.size,box:r.box})
+    }
+    if(local.length>3)wingRanges.set(m,local)
     localDraws.push(m)
+   }
+   if(ranges.length>1){
+    wingRanges.set(batch,ranges)
+    streetSections.push({mesh:batch,groups:ranges.map(r=>({...r,world:r.box,near:true,hit:false}))})
    }
    batch.computeBoundingBox()
    batch.boundingSphere=batch.boundingBox.getBoundingSphere(new T.Sphere())
@@ -6488,7 +6510,28 @@ function cameraPose(dt,support){
    if(flip)[box.min.x,box.max.x]=[box.max.x,box.min.x]
    windows.push({box,world:box.clone().applyMatrix4(toWorld)})
   }
-  const outside=[],interior=[],away=[],walls=[]
+  // A bedroom against the facade can only see the neighbouring rooms'
+  // windows through an internal opening. Include the entire shared wall
+  // for glass screens and leave a margin around each ordinary doorway.
+  const enclosures=[]
+  for(const r of p.rooms){
+   const [a,b,c,d]=r.bounds
+   if(d!==9.34||'hov'.includes(r.id))continue
+   const gates=[]
+   for(const [l,h,at,width=.99] of p.gates){
+    if(l!==r.id&&h!==r.id)continue
+    const next=p.rooms.find(o=>o.id===(l===r.id?h:l))
+    const [A,B,C]=next.bounds
+    const side=a===C||c===A,glass='ov'.includes(next.id)
+    const u=side?max(a,A):at,v=side?at:max(b,B)
+    const dx=side?.15:glass?p.w:width/2+.21,dz=side?(glass?10:width/2+.21):.15
+    const lo=new T.Vector3(tx(p.x+u-dx),height-.05,tz(max(WALL+.001,v-dz)))
+    const hi=new T.Vector3(tx(p.x+u+dx),height+3.12,tz(v+dz))
+    gates.push(new T.Box3(lo,hi).applyMatrix4(toWorld))
+   }
+   if(gates.length)enclosures.push({a:p.x+a,b,c:p.x+c,d,gates,left:tx(p.x+a)-.2,right:tx(p.x+c)+.2})
+  }
+  const outside=[],interior=[],away=levelSigns.children.filter(m=>m!==doorList[i].door),walls=[],sections=[]
   // Solid 19.3 x 52 m gables close the ends of every wing. Project them
   // into the occupied unit's frame, accepting only front-parallel walls.
   for(const wing of roots){
@@ -6517,6 +6560,19 @@ function cameraPose(dt,support){
       m.parent===levelSigns||vestibules.some(v=>v.leaves.includes(m.parent)))return
    const deck=m.parent.parent===fix||m.parent.parent===decor
    if(deck&&m.parent.position.y!==height){away.push(m);return}
+   const ranges=wingRanges.get(m)
+   if(ranges){
+    const groups=ranges.map(r=>{
+     const bounds=r.box.clone().applyMatrix4(space)
+     // Include both positions of an instance that the vertex shader can
+     // move with the occupied apartment. Never portal-test its own walls.
+     const near=unit.intersectsBox(bounds)
+     const world=near?grown(bounds.clone()).applyMatrix4(toWorld):r.box
+     return {...r,bounds,world,near,hit:false}
+    })
+    sections.push({mesh:m,groups})
+    return
+   }
    transform.multiplyMatrices(space,m.matrixWorld)
    if(!m.boundingBox)m.computeBoundingBox()
    const bounds=m.boundingBox.clone().applyMatrix4(transform).expandByScalar(m.material.userData.foliage?.23:.02)
@@ -6540,7 +6596,50 @@ function cameraPose(dt,support){
   const center=p.x+p.entry,hung=doorList[i]
   const door=(hung.deep?new T.Box3().setFromCenterAndSize(new T.Vector3(tx(hung.x),height+1.215,tz(abs(hung.z))),
    new T.Vector3(hung.side?.6:1.6,2.59,hung.side?1.6:.6)):new T.Box3(new T.Vector3(center-.72,height-.08,1.16),new T.Vector3(center+.72,height+2.51,1.57))).applyMatrix4(toWorld)
-  return roomCache={streetActive,version:roomVersion,p,height,focus,furnished,home,away,interior,outside,windows,basin,door,walls,crowns,tx,tz}
+  for(const item of outside)item.world=item.bounds.clone().applyMatrix4(toWorld)
+  return roomCache={streetActive,version:roomVersion,p,height,focus,furnished,home,away,interior,outside,windows,basin,door,walls,crowns,sections,enclosures,tx,tz}
+ }
+ // Reuse the same GPU buffers while looking around. A stationary selection
+ // needs neither a fresh upload nor a draw call for each surviving section.
+ const wingBuffers=new WeakMap()
+ function clipSections(item,throughOpening){
+  const {mesh,groups}=item
+  if(!mesh.visible)return
+  let count=0,changed=false
+  for(const g of groups){
+   const hit=clipFrustum.intersectsBox(g.world)&&(g.near||throughOpening(g.bounds))
+   if(hit)count+=g.size
+   if(hit!==g.hit){g.hit=hit;changed=true}
+  }
+  if(count===0){hiddenDraws.push(mesh);mesh.visible=false;return}
+  if(count===mesh.count)return
+  let subset=wingBuffers.get(mesh)
+  if(!subset){
+   subset={matrices:mesh.instanceMatrix.clone(),colors:mesh.instanceColor.clone()}
+   wingBuffers.set(mesh,subset)
+  }
+  if(changed||subset.owner!==groups){
+   const {matrices,colors}=subset
+   let k=0
+   for(const {hit,start,size} of groups)if(hit){
+    matrices.array.set(mesh.instanceMatrix.array.subarray(start*16,(start+size)*16),k*16)
+    colors.array.set(mesh.instanceColor.array.subarray(start*3,(start+size)*3),k*3)
+    k+=size
+   }
+   for(const a of [matrices,colors]){
+    a.clearUpdateRanges();a.addUpdateRange(0,k*a.itemSize);a.needsUpdate=true
+   }
+   subset.owner=groups
+  }
+  subset.count=count;item.subset=subset
+  drawSubset(item)
+ }
+ function drawSubset(item){
+  const {mesh,subset}=item
+  if(!subset||!mesh.visible)return
+  subset.original=mesh.instanceMatrix;subset.tints=mesh.instanceColor;subset.total=mesh.count
+  mesh.instanceMatrix=subset.matrices;mesh.instanceColor=subset.colors;mesh.count=subset.count
+  drawRanges.push(item)
  }
  // The lift lounge, stairs and corridor on a residential floor are enclosed.
  // Only a visible open apartment can give this eye a view of the courtyard.
@@ -6589,8 +6688,10 @@ function cameraPose(dt,support){
   const x=slot?tx(slotX):slotX,depth=slot?tz(p.s*slotZ):p.s*slotZ,d=tz(9.35)-depth,glass=tz(9.29)
   clipFrustum.setFromProjectionMatrix(clipMatrix.multiplyMatrices(eye.projectionMatrix,eye.matrixWorldInverse))
   if(entry.door.userData.open>.001&&clipFrustum.intersectsBox(roomView.door)){if(eye===camera)roomView.seesBasin=true;return}
+  const room=slot&&roomView.enclosures.find(r=>slotX>r.a+.16&&slotX<r.c-.16&&
+   p.s*slotZ>r.b+.16&&p.s*slotZ<r.d-.1&&!r.gates.some(g=>clipFrustum.intersectsBox(g)))
   for(const w of windows){
-   w.active=clipFrustum.intersectsBox(w.world)
+   w.active=clipFrustum.intersectsBox(w.world)&&(!room||w.box.min.x<room.right&&w.box.max.x>room.left)
    w.l=(w.box.min.x-x)/d;w.r=(w.box.max.x-x)/d
    w.b=(w.box.min.y-y)/d;w.t=(w.box.max.y-y)/d
    // A whole portal is blocked only when every corner ray meets the
@@ -6615,15 +6716,18 @@ function cameraPose(dt,support){
   }
   function omit(m){if(m.visible){hiddenDraws.push(m);m.visible=false}}
   for(const m of away)omit(m)
-  for(const item of interior){
-   const {mesh,world,subset}=item
-   if(!clipFrustum.intersectsBox(world)){omit(mesh);continue}
-   if(!subset||!mesh.visible)continue
-   subset.original=mesh.instanceMatrix;subset.tints=mesh.instanceColor;subset.total=mesh.count
-   mesh.instanceMatrix=subset.matrices;mesh.instanceColor=subset.colors;mesh.count=subset.count
-   drawRanges.push(item)
+  // Mirror views have their own frusta. Keep the full instance attributes
+  // for a partially visible mirror batch so the main selection stays cached.
+  for(const item of roomView.sections){
+   if(eye===camera)clipSections(item,throughOpening)
+   else if(!item.groups.some(g=>clipFrustum.intersectsBox(g.world)&&(g.near||throughOpening(g.bounds))))omit(item.mesh)
   }
-  for(const item of outside)if(!throughOpening(item.bounds))omit(item.mesh)
+  for(const item of interior){
+   const {mesh,world}=item
+   if(!clipFrustum.intersectsBox(world)){omit(mesh);continue}
+   drawSubset(item)
+  }
+  for(const item of outside)if(!clipFrustum.intersectsBox(item.world)||!throughOpening(item.bounds))omit(item.mesh)
   for(const {mesh,boxes} of roomView.crowns)if(!boxes.some(throughOpening))omit(mesh)
   const basinVisible=throughOpening(roomView.basin)
   if(!basinVisible&&fountain)omit(fountain.water)
@@ -7315,7 +7419,12 @@ const lensMaterial=new T.ShaderMaterial({uniforms:optics,depthTest:false,depthWr
   vec3 mean=(n+s+e+w)*.25;
   vec3 lo=min(min(n,s),min(e,w)),hi=max(max(n,s),max(e,w));
   float range=luminance(max(hi,c)-min(lo,c));
-  c+=clamp(c-mean,-.052,.052)*lensFx.z*(1.-smoothstep(.115,.42,range));
+  // A bright isolated sample on a moving rail needs less sharpening.
+  // Only blend the high-contrast outliers, using the existing four taps.
+  float spike=abs(luminance(c-mean));
+  float edge=smoothstep(.038,.18,spike)*smoothstep(.05,.28,range);
+  c+=clamp(c-mean,-.052,.052)*lensFx.z*(1.-smoothstep(.115,.42,range))*(1.-edge);
+  c=mix(c,mean,edge*.29);
   if(lensFx.y>0.){
    float z=texture2D(depthImg,uv).r;
    vec4 old=reproject*vec4(still*2.-1.,z*2.-1.,1.);
@@ -7336,7 +7445,7 @@ finalPass.add(new T.Mesh(new T.PlaneGeometry(2,2),lensMaterial))
 // Temporal resolve is optional. Keep freshly revealed edges and moving leaves
 // within the range of the current neighbourhood, reject disoccluded pixels.
 const taaPass=new T.Scene()
-let previousRT,currentRT,sequence=0,taa=false,continuous=false,traceValid=false
+let previousRT,currentRT,sequence=0,taa=false,continuous=false,traceValid=false,historyDoors=-1
 const subpixel=new T.Vector2()
 const temporal={
  colorBuffer:{value:composed.texture},depthImg:uniforms.depthImg,pixel:uniforms.pixel,
@@ -7367,7 +7476,7 @@ const temporalMaterial=new T.ShaderMaterial({depthWrite:false,depthTest:false,un
     float motion=length((at.xy-coord)/pixel);
     float diff=length(h.rgb-past);
     // Hold more history while the view is at rest, the usual amount in motion.
-    float hold=mix(max(weight,steady),weight,smoothstep(.06,.7,motion));
+    float hold=mix(max(weight,steady),weight,smoothstep(.22,1.35,motion));
     float s=hold*(1.-.67*smoothstep(2.,21.,motion))*(1.-smoothstep(.055,.27,diff));
     c=mix(c,past,s*(1.-disocclusion));
    }
@@ -7412,8 +7521,12 @@ function prepareImage(w,h){
 function resolveImage(){
  if(!taa){optics.source.value=composed.texture;return}
  temporal.history.value=previousRT.texture
- temporal.weight.value=historyReady&&continuous&&rig.settled?(fullQuality()?.674:.52):0
- temporal.steady.value=steadyResolve?.9:0
+ // Camera reprojection cannot track a handle sliding across a stationary
+ // wall. Limit history during hinge and door motion, even at a still eye.
+ const moving=historyDoors!==doorRevision
+ historyDoors=doorRevision
+ temporal.weight.value=historyReady&&continuous&&rig.settled?(moving?.18:fullQuality()?.674:.52):0
+ temporal.steady.value=steadyResolve&&!moving?.9:0
  renderer.setRenderTarget(currentRT);renderer.render(taaPass,ortho)
  optics.source.value=currentRT.texture
  continuous=traceValid=true
@@ -7500,6 +7613,11 @@ function finishFrame(dt){
  try{
   enclosed=clipRoom(camera)
   if(!renderer.shadowMap.needsUpdate){
+    if(streetActive&&focus<0){
+     camera.updateMatrixWorld()
+     clipFrustum.setFromProjectionMatrix(clipMatrix.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse))
+     for(const item of streetSections)clipSections(item)
+    }
    clipBeds(camera)
    elevations?.select(camera)
   }
