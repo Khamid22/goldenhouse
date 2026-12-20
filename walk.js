@@ -2286,9 +2286,11 @@ publicRealm()
    const dark=railFinish,lip=10.31
    // Seat the slab and soffit inside the 166 mm side returns. Coincident
    // ends on all three boxes alternated between white and plaster in motion.
-   box(x,y-.128,9.814,step-.30,.286,1.096,ivory,'sandstone')
-   box(x,y+H-.116,9.82,step-.30,.191,1.08,ivory,'plaster')
-   box(x,y-.123,10.364,step-.02,.284,.059,c,'stone')
+   // Keep the three centres within the floor's 100 mm ownership margin
+   // so the edge and soffit move with the tiles and rail at true size.
+   box(x,y-.09,9.814,step-.30,.21,1.096,ivory,'sandstone')
+   box(x,y+H-.095,9.82,step-.30,.20,1.08,ivory,'plaster')
+   box(x,y-.09,10.364,step-.02,.218,.059,c,'stone')
    for(const t of [-1,1]){
     box(x+t*(step/2-.083),y+H/2,9.816,.166,H,1.094,c,'plaster')
     box(x+t*(step/2-.18),y+1.45,9.816,.03,2.91,1.09,ivory,'stone')
@@ -2318,7 +2320,10 @@ publicRealm()
    const edge=mid+d*step*.5,inner=x+d*win*.5
    box((edge+inner)*.5,y,z,abs(edge-inner),h,t,color,mat)
  }
- for(let d of [-1,1])jamb(d,H,y+H/2,9.52,.34,c,f<2?'sandstone':'plaster')
+ // A resized balcony can look down onto the next shop as well.
+ // Lap the whole row over the subfloor by 4 mm to separate the tops.
+ const cap=H+(!f&&terrace(p) ? .004 : 0)
+ for(let d of [-1,1])jamb(d,cap,y+cap/2,9.52,.34,c,f<2?'sandstone':'plaster')
  box(x,y+sill/2,9.52,win,sill,.34,c,'plaster')
  if(f){
  box(mid,y+sill/2,9.337,step,sill,.035,wall)
@@ -2326,7 +2331,7 @@ publicRealm()
  for(let d of [-1,1])jamb(d,head-sill,y+(head+sill)/2,9.337,.035,wall)
  box(x,y+sill,9.24,win+.08,.052,.36,ivory)
  }
- box(x,y+(head+H)/2,9.52,win,H-head,.34,c,'plaster')
+ box(x,y+(head+cap)/2,9.52,win,cap-head,.34,c,'plaster')
  for(let d of [-1,1]){
  box(x+d*win*.5,y+(sill+head)*.5,f?9.44:9.5,.057,head-sill,.112,sashFinish)
  box(x,y+(d>0?head:sill),f?9.44:9.49,win+.052,.057,.112,sashFinish)
@@ -2346,10 +2351,15 @@ publicRealm()
  }
  part('plane',x,y+(sill+head)/2,f?9.44:9.53,win,head-sill,1,f?[0x9ba7ad,0xc3c2b9,0x77818b,0xe7e3da][Math.floor(rnd()*4)]:white,f?(rnd()<.46?'glass':'glass2'):j%2?'shopglass':x<0?'cafe':'storefront',s===1?0:PI)
  if(j%2===0&&f){
+ // Next to a loggia the guard must follow the bay, even when the
+ // window is off-centre. Keep its underside on the same floor too.
+ const planter=f<11&&Math.sin(f*17+x*7+i*85)>.68
+ const beside=openBay(p,breaks[j+1]+.01)||openBay(p,breaks[j]-.01)
+ if(beside)x=mid
  box(x,y+.011,9.96,step,.258,.86,0xf7f3ea,'sandstone')
- box(x,y-.118,10.292,step,.051,.168,0x635c54)
+ box(x,y-(beside ? .093 : .118),10.292,step,beside ? .101 : .051,.168,0x635c54)
  box(x,y+.204,10.303,step,.034,.039,metal)
- if(f<11&&Math.sin(f*17+x*7+i*85)>.68){
+ if(planter){
  const px=x+step*.226
  box(px,y+.255,10.038,.774,.221,.28,0x5b4e43,'stone')
  box(px,y+.376,10.032,.809,.042,.302,0x443a34)
@@ -6501,7 +6511,10 @@ function cameraPose(dt,support){
   const root=roots[focus],space=root.matrixWorld.clone().invert()
   if(p.s<0)space.premultiply(new T.Matrix4().makeScale(1,1,-1))
   const toWorld=space.clone().invert()
-  const unit=new T.Box3(new T.Vector3(p.x-.19,height-.03,1.14),new T.Vector3(p.x+p.w+.19,height+3.09,9.59))
+  // The outer rail, drain and slab edge belong to the flat, even beyond
+  // the facade. Include their slot positions before testing the scaled view.
+  const depth=terrace(p)?10.45:9.59
+  const unit=new T.Box3(new T.Vector3(p.x-.19,height-.03,1.14),new T.Vector3(p.x+p.w+.19,height+3.09,depth))
   const cuts=[0,...p.windows,p.w],windows=[]
   for(let j=0;j<cuts.length-1;j++){
    const span=cuts[j+1]-cuts[j],center=p.x+p.bays[j][0]
